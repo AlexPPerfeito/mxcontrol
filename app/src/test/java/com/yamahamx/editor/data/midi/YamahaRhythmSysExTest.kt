@@ -135,5 +135,9 @@ class YamahaRhythmSysExTest {
         assertEquals(127, gmKit.bankMsb)
         assertEquals(0, gmKit.bankLsb)
         assertEquals(0, gmKit.programNumber)
+
+        // Categories check (Favoritos should be first)
+        assertEquals(Mx61RhythmCatalog.CATEGORY_FAVORITES, Mx61RhythmCatalog.CATEGORIES.first())
+        assertEquals("Todos", Mx61RhythmCatalog.CATEGORIES[1])
     }
 }

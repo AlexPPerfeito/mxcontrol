@@ -9,7 +9,10 @@ import com.yamahamx.editor.data.model.RhythmPattern
  */
 object Mx61RhythmCatalog {
 
+    const val CATEGORY_FAVORITES = "★ Favoritos"
+
     val CATEGORIES = listOf(
+        CATEGORY_FAVORITES,
         "Todos",
         "0: Rock",
         "1: R&B",

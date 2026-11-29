@@ -1,15 +1,18 @@
 package com.yamahamx.editor.ui.screens
 
 import android.content.res.Configuration
+import android.widget.Toast
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -17,30 +20,40 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.window.Dialog
 import com.yamahamx.editor.data.model.DrumKit
 import com.yamahamx.editor.data.model.RhythmPattern
@@ -54,14 +67,23 @@ import kotlin.math.roundToInt
 @Composable
 fun RhythmScreen(
     viewModel: RhythmViewModel,
+    isPart10Muted: Boolean = false,
+    onUnmutePart10: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val state by viewModel.uiState.collectAsState()
+    val favoriteNumbers by viewModel.favoritePatternNumbers.collectAsState()
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE ||
             configuration.screenWidthDp > configuration.screenHeightDp
 
     var showDrumKitDialog by remember { mutableStateOf(false) }
+    var showUnmutePart10Dialog by remember { mutableStateOf(false) }
+    var showManualBpmDialog by remember { mutableStateOf(false) }
+    var manualBpmValue by remember { mutableStateOf(TextFieldValue("")) }
+    var patternToAddFavorite by remember { mutableStateOf<RhythmPattern?>(null) }
+    var patternToRemoveFavorite by remember { mutableStateOf<RhythmPattern?>(null) }
 
     // Pulsing LED Animation for BPM synchronization
     val infiniteTransition = rememberInfiniteTransition(label = "bpmPulse")
@@ -77,12 +99,12 @@ fun RhythmScreen(
     )
 
     // Filter patterns by category and search query
-    val filteredPatterns = remember(state.selectedCategory, state.searchQuery) {
+    val filteredPatterns = remember(state.selectedCategory, state.searchQuery, favoriteNumbers) {
         Mx61RhythmCatalog.PATTERNS.filter { pattern ->
-            val matchesCategory = if (state.selectedCategory == "Todos") {
-                true
-            } else {
-                pattern.category == state.selectedCategory
+            val matchesCategory = when (state.selectedCategory) {
+                Mx61RhythmCatalog.CATEGORY_FAVORITES -> favoriteNumbers.contains(pattern.number)
+                "Todos" -> true
+                else -> pattern.category == state.selectedCategory
             }
             val matchesSearch = if (state.searchQuery.isBlank()) {
                 true
@@ -91,6 +113,14 @@ fun RhythmScreen(
                         pattern.displayIndex.contains(state.searchQuery, ignoreCase = true)
             }
             matchesCategory && matchesSearch
+        }
+    }
+
+    val handleStartClick = {
+        if (isPart10Muted) {
+            showUnmutePart10Dialog = true
+        } else {
+            viewModel.startRhythm()
         }
     }
 
@@ -116,7 +146,7 @@ fun RhythmScreen(
                     TransportControlCard(
                         transportState = state.transportState,
                         pulseAlpha = pulseAlpha,
-                        onStart = { viewModel.startRhythm() },
+                        onStart = handleStartClick,
                         onPause = { viewModel.pauseRhythm() },
                         onResume = { viewModel.resumeRhythm() },
                         onStop = { viewModel.stopRhythm() }
@@ -127,7 +157,12 @@ fun RhythmScreen(
                         onBpmChange = { viewModel.setBpm(it) },
                         onIncrease = { viewModel.increaseBpm(1) },
                         onDecrease = { viewModel.decreaseBpm(1) },
-                        onTapTempo = { viewModel.onTapTempo() }
+                        onTapTempo = { viewModel.onTapTempo() },
+                        onBpmLongClick = {
+                            val bpmStr = state.bpm.toString()
+                            manualBpmValue = TextFieldValue(bpmStr, selection = TextRange(0, bpmStr.length))
+                            showManualBpmDialog = true
+                        }
                     )
 
                     AutoKeyOnStartCard(
@@ -164,7 +199,16 @@ fun RhythmScreen(
                     RhythmPatternList(
                         patterns = filteredPatterns,
                         selectedPattern = state.selectedPattern,
+                        favoriteNumbers = favoriteNumbers,
+                        isFavoritesTab = state.selectedCategory == Mx61RhythmCatalog.CATEGORY_FAVORITES,
                         onSelectPattern = { viewModel.selectPattern(it) },
+                        onLongClickPattern = { pattern ->
+                            if (state.selectedCategory == Mx61RhythmCatalog.CATEGORY_FAVORITES) {
+                                patternToRemoveFavorite = pattern
+                            } else {
+                                patternToAddFavorite = pattern
+                            }
+                        },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -178,7 +222,7 @@ fun RhythmScreen(
                 TransportControlCard(
                     transportState = state.transportState,
                     pulseAlpha = pulseAlpha,
-                    onStart = { viewModel.startRhythm() },
+                    onStart = handleStartClick,
                     onPause = { viewModel.pauseRhythm() },
                     onResume = { viewModel.resumeRhythm() },
                     onStop = { viewModel.stopRhythm() }
@@ -188,16 +232,21 @@ fun RhythmScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Box(modifier = Modifier.weight(1f)) {
+                    Box(modifier = Modifier.weight(1.05f)) {
                         BpmControlCard(
                             bpm = state.bpm,
                             onBpmChange = { viewModel.setBpm(it) },
                             onIncrease = { viewModel.increaseBpm(1) },
                             onDecrease = { viewModel.decreaseBpm(1) },
-                            onTapTempo = { viewModel.onTapTempo() }
+                            onTapTempo = { viewModel.onTapTempo() },
+                            onBpmLongClick = {
+                                val bpmStr = state.bpm.toString()
+                                manualBpmValue = TextFieldValue(bpmStr, selection = TextRange(0, bpmStr.length))
+                                showManualBpmDialog = true
+                            }
                         )
                     }
-                    Box(modifier = Modifier.weight(1f)) {
+                    Box(modifier = Modifier.weight(0.95f)) {
                         AutoKeyOnStartCard(
                             enabled = state.isAutoKeyOnStart,
                             onToggle = { viewModel.setAutoKeyOnStart(it) }
@@ -226,13 +275,23 @@ fun RhythmScreen(
                 RhythmPatternList(
                     patterns = filteredPatterns,
                     selectedPattern = state.selectedPattern,
+                    favoriteNumbers = favoriteNumbers,
+                    isFavoritesTab = state.selectedCategory == Mx61RhythmCatalog.CATEGORY_FAVORITES,
                     onSelectPattern = { viewModel.selectPattern(it) },
+                    onLongClickPattern = { pattern ->
+                        if (state.selectedCategory == Mx61RhythmCatalog.CATEGORY_FAVORITES) {
+                            patternToRemoveFavorite = pattern
+                        } else {
+                            patternToAddFavorite = pattern
+                        }
+                    },
                     modifier = Modifier.weight(1f)
                 )
             }
         }
     }
 
+    // Drum Kit Selection Dialog
     if (showDrumKitDialog) {
         DrumKitSelectionDialog(
             currentKit = state.selectedDrumKit,
@@ -241,6 +300,235 @@ fun RhythmScreen(
                 showDrumKitDialog = false
             },
             onDismiss = { showDrumKitDialog = false }
+        )
+    }
+
+    // Dialog: Part 10 Muted Warning
+    if (showUnmutePart10Dialog) {
+        AlertDialog(
+            onDismissRequest = { showUnmutePart10Dialog = false },
+            title = {
+                Text(
+                    text = "Parte 10 (Bateria) Mutada",
+                    fontWeight = FontWeight.Bold,
+                    color = SynthLightText,
+                    fontSize = 16.sp
+                )
+            },
+            text = {
+                Text(
+                    text = "A Parte 10 (Bateria) está mutada no Mixer. Deseja liberar o som da Parte 10 agora?",
+                    color = Color(0xFFD0D5DD),
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showUnmutePart10Dialog = false
+                        onUnmutePart10()
+                        viewModel.startRhythm()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = YamahaCyan,
+                        contentColor = Color.Black
+                    ),
+                    shape = RoundedCornerShape(6.dp)
+                ) {
+                    Text("Liberar e Tocar", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUnmutePart10Dialog = false }) {
+                    Text("Cancelar", color = SynthMutedGray)
+                }
+            },
+            containerColor = Color(0xFF1B202D),
+            shape = RoundedCornerShape(12.dp)
+        )
+    }
+
+    // Dialog: Add to Favorites (Long press on general tabs)
+    if (patternToAddFavorite != null) {
+        val pattern = patternToAddFavorite!!
+        AlertDialog(
+            onDismissRequest = { patternToAddFavorite = null },
+            title = {
+                Text(
+                    text = "Adicionar aos Favoritos",
+                    fontWeight = FontWeight.Bold,
+                    color = YamahaGold,
+                    fontSize = 16.sp
+                )
+            },
+            text = {
+                Text(
+                    text = "Deseja adicionar o ritmo '${pattern.displayIndex} ${pattern.name}' aos Favoritos?",
+                    color = Color(0xFFD0D5DD),
+                    fontSize = 13.5.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.addFavorite(pattern.number)
+                        patternToAddFavorite = null
+                        Toast.makeText(context, "Ritmo '${pattern.name}' adicionado aos Favoritos!", Toast.LENGTH_SHORT).show()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = YamahaGold,
+                        contentColor = Color.Black
+                    ),
+                    shape = RoundedCornerShape(6.dp)
+                ) {
+                    Text("OK", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { patternToAddFavorite = null }) {
+                    Text("Cancelar", color = SynthMutedGray)
+                }
+            },
+            containerColor = Color(0xFF1B202D),
+            shape = RoundedCornerShape(12.dp)
+        )
+    }
+
+    // Dialog: Remove from Favorites (Long press on Favorites tab)
+    if (patternToRemoveFavorite != null) {
+        val pattern = patternToRemoveFavorite!!
+        AlertDialog(
+            onDismissRequest = { patternToRemoveFavorite = null },
+            title = {
+                Text(
+                    text = "Remover dos Favoritos",
+                    fontWeight = FontWeight.Bold,
+                    color = SynthRed,
+                    fontSize = 16.sp
+                )
+            },
+            text = {
+                Text(
+                    text = "Deseja apagar o ritmo '${pattern.displayIndex} ${pattern.name}' dos Favoritos?",
+                    color = Color(0xFFD0D5DD),
+                    fontSize = 13.5.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.removeFavorite(pattern.number)
+                        patternToRemoveFavorite = null
+                        Toast.makeText(context, "Ritmo '${pattern.name}' removido dos Favoritos.", Toast.LENGTH_SHORT).show()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SynthRed,
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(6.dp)
+                ) {
+                    Text("Apagar", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { patternToRemoveFavorite = null }) {
+                    Text("Cancelar", color = SynthMutedGray)
+                }
+            },
+            containerColor = Color(0xFF1B202D),
+            shape = RoundedCornerShape(12.dp)
+        )
+    }
+
+    // Dialog: Manual BPM Input (Triggered on long click on BPM display)
+    if (showManualBpmDialog) {
+        val focusRequester = remember { FocusRequester() }
+        var isError by remember { mutableStateOf(false) }
+
+        LaunchedEffect(Unit) {
+            focusRequester.requestFocus()
+        }
+
+        AlertDialog(
+            onDismissRequest = {
+                showManualBpmDialog = false
+                isError = false
+            },
+            title = {
+                Text(
+                    text = "Ajustar Andamento (BPM)",
+                    fontWeight = FontWeight.Bold,
+                    color = YamahaCyan,
+                    fontSize = 16.sp
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Digite o tempo desejado entre 40 e 240 BPM:",
+                        color = Color(0xFFD0D5DD),
+                        fontSize = 13.5.sp
+                    )
+                    OutlinedTextField(
+                        value = manualBpmValue,
+                        onValueChange = { newValue ->
+                            if (newValue.text.length <= 3 && newValue.text.all { it.isDigit() }) {
+                                manualBpmValue = newValue
+                                isError = false
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        isError = isError,
+                        supportingText = if (isError) {
+                            { Text("Valor inválido. Digite entre 40 e 240.", color = SynthRed, fontSize = 11.sp) }
+                        } else null,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = YamahaCyan,
+                            unfocusedBorderColor = SynthCardBorder,
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            cursorColor = YamahaCyan
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focusRequester)
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val parsed = manualBpmValue.text.toIntOrNull()
+                        if (parsed != null && parsed in 40..240) {
+                            viewModel.setBpm(parsed)
+                            showManualBpmDialog = false
+                            isError = false
+                        } else {
+                            isError = true
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = YamahaCyan,
+                        contentColor = Color.Black
+                    ),
+                    shape = RoundedCornerShape(6.dp)
+                ) {
+                    Text("OK", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showManualBpmDialog = false
+                        isError = false
+                    }
+                ) {
+                    Text("Cancelar", color = SynthMutedGray)
+                }
+            },
+            containerColor = Color(0xFF1B202D),
+            shape = RoundedCornerShape(12.dp)
         )
     }
 }
@@ -257,7 +545,7 @@ private fun TransportControlCard(
     Card(
         colors = CardDefaults.cardColors(containerColor = SynthCardBackground),
         shape = RoundedCornerShape(8.dp),
-        border = CardDefaults.outlinedCardBorder().copy(brush = androidx.compose.ui.graphics.SolidColor(SynthCardBorder)),
+        border = CardDefaults.outlinedCardBorder().copy(brush = SolidColor(SynthCardBorder)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -344,18 +632,20 @@ private fun TransportControlCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun BpmControlCard(
     bpm: Int,
     onBpmChange: (Int) -> Unit,
     onIncrease: () -> Unit,
     onDecrease: () -> Unit,
-    onTapTempo: () -> Unit
+    onTapTempo: () -> Unit,
+    onBpmLongClick: () -> Unit = {}
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = SynthCardBackground),
         shape = RoundedCornerShape(8.dp),
-        border = CardDefaults.outlinedCardBorder().copy(brush = androidx.compose.ui.graphics.SolidColor(SynthCardBorder)),
+        border = CardDefaults.outlinedCardBorder().copy(brush = SolidColor(SynthCardBorder)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -369,18 +659,27 @@ private fun BpmControlCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .combinedClickable(
+                            onClick = {},
+                            onLongClick = onBpmLongClick
+                        )
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                ) {
                     Text(
                         text = "$bpm",
-                        fontSize = 20.sp,
+                        fontSize = 19.sp,
                         fontWeight = FontWeight.Black,
                         fontFamily = FontFamily.Monospace,
                         color = YamahaCyan
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Spacer(modifier = Modifier.width(3.dp))
                     Text(
                         text = "BPM",
-                        fontSize = 11.sp,
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         color = SynthMutedGray
                     )
@@ -392,24 +691,24 @@ private fun BpmControlCard(
                 ) {
                     FilledTonalIconButton(
                         onClick = onDecrease,
-                        modifier = Modifier.size(28.dp),
+                        modifier = Modifier.size(26.dp),
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
                             containerColor = Color(0xFF232936),
                             contentColor = SynthLightText
                         )
                     ) {
-                        Icon(Icons.Default.Remove, contentDescription = "-1 BPM", modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.Remove, contentDescription = "-1 BPM", modifier = Modifier.size(14.dp))
                     }
 
                     FilledTonalIconButton(
                         onClick = onIncrease,
-                        modifier = Modifier.size(28.dp),
+                        modifier = Modifier.size(26.dp),
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
                             containerColor = Color(0xFF232936),
                             contentColor = SynthLightText
                         )
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = "+1 BPM", modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.Add, contentDescription = "+1 BPM", modifier = Modifier.size(14.dp))
                     }
 
                     Button(
@@ -419,10 +718,16 @@ private fun BpmControlCard(
                             contentColor = Color.Black
                         ),
                         shape = RoundedCornerShape(6.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                        modifier = Modifier.height(28.dp)
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                        modifier = Modifier.height(26.dp)
                     ) {
-                        Text("TAP TEMPO", fontSize = 10.sp, fontWeight = FontWeight.Black)
+                        Text(
+                            text = "TAP",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Black,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
             }
@@ -438,7 +743,7 @@ private fun BpmControlCard(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(22.dp)
+                    .height(20.dp)
             )
         }
     }
@@ -452,29 +757,33 @@ private fun AutoKeyOnStartCard(
     Card(
         colors = CardDefaults.cardColors(containerColor = SynthCardBackground),
         shape = RoundedCornerShape(8.dp),
-        border = CardDefaults.outlinedCardBorder().copy(brush = androidx.compose.ui.graphics.SolidColor(SynthCardBorder)),
+        border = CardDefaults.outlinedCardBorder().copy(brush = SolidColor(SynthCardBorder)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 6.dp),
+                .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "Auto Key On Start",
-                    fontSize = 12.sp,
+                    fontSize = 11.5.sp,
                     fontWeight = FontWeight.Bold,
-                    color = if (enabled) YamahaCyan else SynthLightText
+                    color = if (enabled) YamahaCyan else SynthLightText,
+                    maxLines = 1
                 )
                 Text(
-                    text = "Inicia ao tocar no teclado",
-                    fontSize = 10.sp,
-                    color = SynthMutedGray
+                    text = "Inicia ao tocar tecla",
+                    fontSize = 9.5.sp,
+                    color = SynthMutedGray,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
+            Spacer(modifier = Modifier.width(4.dp))
             Switch(
                 checked = enabled,
                 onCheckedChange = onToggle,
@@ -484,7 +793,7 @@ private fun AutoKeyOnStartCard(
                     uncheckedThumbColor = SynthMutedGray,
                     uncheckedTrackColor = SynthCardBorder
                 ),
-                modifier = Modifier.height(24.dp)
+                modifier = Modifier.height(22.dp)
             )
         }
     }
@@ -500,7 +809,7 @@ private fun DrumKitAndVolumeCard(
     Card(
         colors = CardDefaults.cardColors(containerColor = SynthCardBackground),
         shape = RoundedCornerShape(8.dp),
-        border = CardDefaults.outlinedCardBorder().copy(brush = androidx.compose.ui.graphics.SolidColor(SynthCardBorder)),
+        border = CardDefaults.outlinedCardBorder().copy(brush = SolidColor(SynthCardBorder)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -550,7 +859,12 @@ private fun DrumKitAndVolumeCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Icon(Icons.Default.VolumeUp, contentDescription = null, tint = SynthMutedGray, modifier = Modifier.size(16.dp))
+                Icon(
+                    Icons.AutoMirrored.Filled.VolumeUp,
+                    contentDescription = null,
+                    tint = SynthMutedGray,
+                    modifier = Modifier.size(16.dp)
+                )
                 Text(
                     text = "Vol: $volume",
                     fontSize = 11.sp,
@@ -590,15 +904,27 @@ private fun CategoryFilterRow(
     ) {
         categories.forEach { category ->
             val isSelected = category == selectedCategory
+            val isFavorites = category == Mx61RhythmCatalog.CATEGORY_FAVORITES
+            val containerColor = when {
+                isSelected && isFavorites -> YamahaGold
+                isSelected -> YamahaCyan
+                isFavorites -> Color(0xFF2E2412)
+                else -> Color(0xFF1E2430)
+            }
+            val textColor = when {
+                isSelected -> Color.Black
+                isFavorites -> YamahaGold
+                else -> SynthMutedGray
+            }
             Surface(
-                color = if (isSelected) YamahaCyan else Color(0xFF1E2430),
+                color = containerColor,
                 shape = RoundedCornerShape(4.dp),
-                border = if (isSelected) null else androidx.compose.foundation.BorderStroke(1.dp, SynthCardBorder),
+                border = if (isSelected) null else androidx.compose.foundation.BorderStroke(1.dp, if (isFavorites) YamahaGold.copy(alpha = 0.4f) else SynthCardBorder),
                 modifier = Modifier.clickable { onSelectCategory(category) }
             ) {
                 Text(
                     text = category,
-                    color = if (isSelected) Color.Black else SynthMutedGray,
+                    color = textColor,
                     fontSize = 11.sp,
                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -613,45 +939,80 @@ private fun SearchPatternBar(
     query: String,
     onQueryChange: (String) -> Unit
 ) {
-    OutlinedTextField(
+    BasicTextField(
         value = query,
         onValueChange = onQueryChange,
-        placeholder = { Text("Buscar ritmo por nome ou número...", fontSize = 11.sp, color = SynthMutedGray) },
-        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = YamahaCyan, modifier = Modifier.size(16.dp)) },
-        trailingIcon = {
-            if (query.isNotEmpty()) {
-                IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(20.dp)) {
-                    Icon(Icons.Default.Clear, contentDescription = "Limpar", tint = SynthMutedGray, modifier = Modifier.size(14.dp))
+        singleLine = true,
+        textStyle = TextStyle(
+            color = SynthLightText,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Normal
+        ),
+        cursorBrush = SolidColor(YamahaCyan),
+        decorationBox = { innerTextField ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(40.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color(0xFF161A22))
+                    .border(1.dp, SynthCardBorder, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Default.Search,
+                    contentDescription = null,
+                    tint = YamahaCyan,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    if (query.isEmpty()) {
+                        Text(
+                            text = "Buscar ritmo por nome ou número...",
+                            color = SynthMutedGray,
+                            fontSize = 11.5.sp
+                        )
+                    }
+                    innerTextField()
+                }
+                if (query.isNotEmpty()) {
+                    IconButton(
+                        onClick = { onQueryChange("") },
+                        modifier = Modifier.size(20.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Clear,
+                            contentDescription = "Limpar",
+                            tint = SynthMutedGray,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
                 }
             }
-        },
-        singleLine = true,
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = YamahaCyan,
-            unfocusedBorderColor = SynthCardBorder,
-            focusedContainerColor = Color(0xFF161A22),
-            unfocusedContainerColor = Color(0xFF161A22),
-            focusedTextColor = SynthLightText,
-            unfocusedTextColor = SynthLightText
-        ),
-        shape = RoundedCornerShape(6.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(44.dp)
+        }
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun RhythmPatternList(
     patterns: List<RhythmPattern>,
     selectedPattern: RhythmPattern,
+    favoriteNumbers: Set<Int>,
+    isFavoritesTab: Boolean,
     onSelectPattern: (RhythmPattern) -> Unit,
+    onLongClickPattern: (RhythmPattern) -> Unit,
     modifier: Modifier = Modifier
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = SynthCardBackground),
         shape = RoundedCornerShape(8.dp),
-        border = CardDefaults.outlinedCardBorder().copy(brush = androidx.compose.ui.graphics.SolidColor(SynthCardBorder)),
+        border = CardDefaults.outlinedCardBorder().copy(brush = SolidColor(SynthCardBorder)),
         modifier = modifier.fillMaxWidth()
     ) {
         if (patterns.isEmpty()) {
@@ -661,7 +1022,12 @@ private fun RhythmPatternList(
                     .padding(24.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text("Nenhum ritmo encontrado.", color = SynthMutedGray, fontSize = 12.sp)
+                Text(
+                    text = if (isFavoritesTab) "Nenhum ritmo adicionado aos Favoritos.\nPressione e segure um ritmo em outra aba para adicioná-lo!" else "Nenhum ritmo encontrado.",
+                    color = SynthMutedGray,
+                    fontSize = 12.sp,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
             }
         } else {
             LazyColumn(
@@ -672,18 +1038,22 @@ private fun RhythmPatternList(
             ) {
                 items(patterns, key = { it.number }) { pattern ->
                     val isSelected = pattern.number == selectedPattern.number
+                    val isFavorite = favoriteNumbers.contains(pattern.number)
                     Surface(
                         color = if (isSelected) YamahaCyan.copy(alpha = 0.15f) else Color(0xFF1A1F2A),
                         shape = RoundedCornerShape(4.dp),
                         border = if (isSelected) androidx.compose.foundation.BorderStroke(1.dp, YamahaCyan) else null,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onSelectPattern(pattern) }
+                            .combinedClickable(
+                                onClick = { onSelectPattern(pattern) },
+                                onLongClick = { onLongClickPattern(pattern) }
+                            )
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                                .padding(horizontal = 8.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
@@ -694,7 +1064,7 @@ private fun RhythmPatternList(
                                 color = if (isSelected) YamahaGold else YamahaCyan,
                                 modifier = Modifier.width(36.dp)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = pattern.name,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
@@ -704,10 +1074,20 @@ private fun RhythmPatternList(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            if (isFavorite) {
+                                Icon(
+                                    imageVector = Icons.Default.Star,
+                                    contentDescription = "Favorito",
+                                    tint = YamahaGold,
+                                    modifier = Modifier
+                                        .size(14.dp)
+                                        .padding(end = 4.dp)
+                                )
+                            }
                             Surface(
                                 color = Color(0xFF131720),
                                 shape = RoundedCornerShape(3.dp),
-                                modifier = Modifier.padding(start = 4.dp)
+                                modifier = Modifier.padding(start = 2.dp)
                             ) {
                                 Text(
                                     text = pattern.category,
@@ -756,7 +1136,7 @@ private fun DrumKitSelectionDialog(
         Card(
             colors = CardDefaults.cardColors(containerColor = Color(0xFF181C26)),
             shape = RoundedCornerShape(12.dp),
-            border = CardDefaults.outlinedCardBorder().copy(brush = androidx.compose.ui.graphics.SolidColor(SynthCardBorder)),
+            border = CardDefaults.outlinedCardBorder().copy(brush = SolidColor(SynthCardBorder)),
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight(0.85f)
@@ -784,24 +1164,38 @@ private fun DrumKitSelectionDialog(
                     }
                 }
 
-                OutlinedTextField(
+                BasicTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Buscar kit...", fontSize = 11.sp, color = SynthMutedGray) },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = YamahaCyan, modifier = Modifier.size(16.dp)) },
                     singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = YamahaCyan,
-                        unfocusedBorderColor = SynthCardBorder,
-                        focusedContainerColor = Color(0xFF12151D),
-                        unfocusedContainerColor = Color(0xFF12151D),
-                        focusedTextColor = SynthLightText,
-                        unfocusedTextColor = SynthLightText
-                    ),
-                    shape = RoundedCornerShape(6.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp)
+                    textStyle = TextStyle(color = SynthLightText, fontSize = 12.5.sp),
+                    cursorBrush = SolidColor(YamahaCyan),
+                    decorationBox = { innerTextField ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(38.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(0xFF12151D))
+                                .border(1.dp, SynthCardBorder, RoundedCornerShape(6.dp))
+                                .padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.Search, contentDescription = null, tint = YamahaCyan, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                                if (searchQuery.isEmpty()) {
+                                    Text("Buscar kit...", fontSize = 11.5.sp, color = SynthMutedGray)
+                                }
+                                innerTextField()
+                            }
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(20.dp)) {
+                                    Icon(Icons.Default.Clear, contentDescription = "Limpar", tint = SynthMutedGray, modifier = Modifier.size(14.dp))
+                                }
+                            }
+                        }
+                    }
                 )
 
                 LazyColumn(

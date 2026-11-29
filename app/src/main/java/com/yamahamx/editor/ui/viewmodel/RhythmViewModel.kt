@@ -1,5 +1,6 @@
 package com.yamahamx.editor.ui.viewmodel
 
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -29,11 +30,17 @@ data class RhythmUiState(
 )
 
 class RhythmViewModel(
-    private val midiManager: MidiConnectionManager
+    private val midiManager: MidiConnectionManager,
+    context: Context? = null
 ) : ViewModel() {
+
+    private val prefs = context?.applicationContext?.getSharedPreferences("mx_rhythm_prefs", Context.MODE_PRIVATE)
 
     private val _uiState = MutableStateFlow(RhythmUiState())
     val uiState: StateFlow<RhythmUiState> = _uiState.asStateFlow()
+
+    private val _favoritePatternNumbers = MutableStateFlow<Set<Int>>(loadFavorites())
+    val favoritePatternNumbers: StateFlow<Set<Int>> = _favoritePatternNumbers.asStateFlow()
 
     private val tapTimestamps = mutableListOf<Long>()
 
@@ -43,6 +50,31 @@ class RhythmViewModel(
                 _uiState.update { it.copy(isConnected = connected) }
             }
         }
+    }
+
+    private fun loadFavorites(): Set<Int> {
+        val rawSet = prefs?.getStringSet("favorite_patterns", emptySet()) ?: emptySet()
+        return rawSet.mapNotNull { it.toIntOrNull() }.toSet()
+    }
+
+    fun addFavorite(patternNumber: Int) {
+        val current = _favoritePatternNumbers.value.toMutableSet()
+        if (current.add(patternNumber)) {
+            prefs?.edit()?.putStringSet("favorite_patterns", current.map { it.toString() }.toSet())?.apply()
+            _favoritePatternNumbers.value = current
+        }
+    }
+
+    fun removeFavorite(patternNumber: Int) {
+        val current = _favoritePatternNumbers.value.toMutableSet()
+        if (current.remove(patternNumber)) {
+            prefs?.edit()?.putStringSet("favorite_patterns", current.map { it.toString() }.toSet())?.apply()
+            _favoritePatternNumbers.value = current
+        }
+    }
+
+    fun isFavorite(patternNumber: Int): Boolean {
+        return _favoritePatternNumbers.value.contains(patternNumber)
     }
 
     fun selectPattern(pattern: RhythmPattern) {

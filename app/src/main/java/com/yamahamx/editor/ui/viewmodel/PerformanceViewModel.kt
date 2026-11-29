@@ -1144,6 +1144,9 @@ class PerformanceViewModel(
         // Ensure Part 1-2 Link status is transmitted
         batchMessages.add(YamahaSysExEncoder.setPart12Link(currentState.common.part12Link))
 
+        // Ensure Arpeggio Switch = OFF on melodic parts (Parts 1..9 and 11..16) so residual arpeggios never hold notes
+        batchMessages.addAll(YamahaSysExEncoder.createMelodicPartsArpOffMessages())
+
         // Master 5-Band EQ Gains (Multi Common 0x36 0x10 [0x00, 0x04, 0x08, 0x0C, 0x10])
         currentState.common.masterEqGains.forEachIndexed { bandIdx, gain ->
             if (bandIdx in 0..4) {
@@ -1189,14 +1192,20 @@ class PerformanceViewModel(
             batchMessages.add(YamahaSysExEncoder.setPartReverbSend(part.partIndex, part.reverbSend))
             batchMessages.add(YamahaSysExEncoder.setPartChorusSend(part.partIndex, part.chorusSend))
 
-            // 7. Note Shift / Transpose
+            // 7. Note Shift / Transpose & Detune
             batchMessages.add(YamahaSysExEncoder.setPartNoteShift(part.partIndex, part.noteShift))
+            batchMessages.add(YamahaSysExEncoder.setPartDetune(part.partIndex))
 
             // 8. Filter Cutoff & Resonance
             batchMessages.add(YamahaSysExEncoder.setPartCutoff(part.partIndex, part.cutoff))
             batchMessages.add(YamahaSysExEncoder.setPartResonance(part.partIndex, part.resonance))
 
-            // 8b. Envelope (AEG): Attack (CC 73), Decay (CC 75), Release (CC 72)
+            // 8b. Envelope (AEG): Attack, Decay, Release via SysEx to Edit Buffer
+            batchMessages.add(YamahaSysExEncoder.setPartAegAttack(part.partIndex, part.attack))
+            batchMessages.add(YamahaSysExEncoder.setPartAegDecay(part.partIndex, part.decay))
+            batchMessages.add(YamahaSysExEncoder.setPartAegRelease(part.partIndex, part.release))
+
+            // 8c. Envelope (AEG) CCs for active channel responsiveness
             if (part.receiveChannel in 0..15 && (part.attack != 64 || part.decay != 64 || part.release != 64)) {
                 batchMessages.add(YamahaSysExEncoder.createControlChangeMessage(part.receiveChannel, 73, part.attack))
                 batchMessages.add(YamahaSysExEncoder.createControlChangeMessage(part.receiveChannel, 75, part.decay))
@@ -1964,6 +1973,14 @@ class PerformanceViewModel(
         updatePart(partIndex) { it.copy(isMuted = newMuted) }
 
         dispatchMuteSoloMidiUpdates()
+    }
+
+    fun unmutePart10ForRhythm() {
+        val current = _uiState.value.parts.getOrNull(9) ?: return
+        if (current.isMuted) {
+            updatePart(9) { it.copy(isMuted = false) }
+            dispatchMuteSoloMidiUpdates()
+        }
     }
 
     fun togglePartSolo(partIndex: Int) {

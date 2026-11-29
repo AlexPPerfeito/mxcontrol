@@ -108,9 +108,9 @@ class YamahaMxSysExStorageTest {
 
         val messages = YamahaMxSysExStorage.buildFullPerformanceEditBufferMessages(state, "Praise St")
 
-        // In Mode A, we send 20 name SysEx messages (10 for 0x30, 10 for 0x36) + standard performance sync (~300-360 msgs).
+        // In Mode A, we send 20 name SysEx messages (10 for 0x30, 10 for 0x36) + standard performance sync (~300-480 msgs).
         // It must NOT have the old unmapped 650-message burst.
-        assertTrue("Message count should be between 250 and 380, was: ${messages.size}", messages.size in 250..380)
+        assertTrue("Message count should be between 250 and 500, was: ${messages.size}", messages.size in 250..500)
 
         // Verify all messages are non-empty
         for (msg in messages) {

@@ -155,8 +155,18 @@ object YamahaMxSysExStorage {
     fun buildStandardPerformanceSyncMessages(state: PerformanceState): List<ByteArray> {
         val batchMessages = mutableListOf<ByteArray>()
 
-        // 1. Part 1-2 Link status
+        // 1. Part 1-2 Link status, Keyboard Mode & Split Point
         batchMessages.add(YamahaSysExEncoder.setPart12Link(state.common.part12Link))
+        val p1 = state.parts.getOrNull(0)
+        val p2 = state.parts.getOrNull(1)
+        val isSplit = state.common.part12Link && p1 != null && p2 != null && p1.noteLimitHigh < p2.noteLimitLow
+        val kbMode = if (isSplit) 2 else if (state.common.part12Link) 1 else 0
+        batchMessages.add(YamahaSysExEncoder.setKeyboardMode(kbMode))
+        val splitNote = (p1?.noteLimitHigh ?: 60).coerceIn(1, 127)
+        batchMessages.add(YamahaSysExEncoder.setSplitPoint(splitNote))
+
+        // 1b. Arpeggio Switch = OFF on melodic parts (Parts 1..9 and 11..16) to prevent residual arpeggios
+        batchMessages.addAll(YamahaSysExEncoder.createMelodicPartsArpOffMessages())
 
         // 2. Master 5-Band EQ Gains
         state.common.masterEqGains.forEachIndexed { bandIdx, gain ->
@@ -207,14 +217,20 @@ object YamahaMxSysExStorage {
             batchMessages.add(YamahaSysExEncoder.setPartReverbSend(pIdx, part.reverbSend))
             batchMessages.add(YamahaSysExEncoder.setPartChorusSend(pIdx, part.chorusSend))
 
-            // Note Shift / Transpose
+            // Note Shift / Transpose & Detune
             batchMessages.add(YamahaSysExEncoder.setPartNoteShift(pIdx, part.noteShift))
+            batchMessages.add(YamahaSysExEncoder.setPartDetune(pIdx))
 
             // Filter Cutoff & Resonance
             batchMessages.add(YamahaSysExEncoder.setPartCutoff(pIdx, part.cutoff))
             batchMessages.add(YamahaSysExEncoder.setPartResonance(pIdx, part.resonance))
 
-            // Envelope (AEG): Attack (CC 73), Decay (CC 75), Release (CC 72) - only if edited!
+            // Envelope (AEG): Attack, Decay, Release (via Part SysEx into Edit Buffer)
+            batchMessages.add(YamahaSysExEncoder.setPartAegAttack(pIdx, part.attack))
+            batchMessages.add(YamahaSysExEncoder.setPartAegDecay(pIdx, part.decay))
+            batchMessages.add(YamahaSysExEncoder.setPartAegRelease(pIdx, part.release))
+
+            // Envelope CCs for live MIDI channel responsiveness
             if (rxCh in 0..15 && (part.attack != 64 || part.decay != 64 || part.release != 64)) {
                 batchMessages.add(YamahaSysExEncoder.createControlChangeMessage(rxCh, 73, part.attack))
                 batchMessages.add(YamahaSysExEncoder.createControlChangeMessage(rxCh, 75, part.decay))

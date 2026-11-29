@@ -10,7 +10,11 @@ class YamahaSysExEncoderTest {
     fun testVoiceChangeSysExSequence() {
         // Voice: ConcertGrand (MSB 63, LSB 0, PC 0) for Part 1 (index 0)
         val messages = YamahaSysExEncoder.createVoiceChangeMessages(0, 63, 0, 0)
-        assertEquals(6, messages.size)
+        assertEquals(8, messages.size)
+
+        // 0. CC 64 = 0 (Sustain Off) & CC 123 = 0 (All Notes Off) to avoid stuck notes
+        assertArrayEquals(byteArrayOf(0xB0.toByte(), 64, 0), messages[0])
+        assertArrayEquals(byteArrayOf(0xB0.toByte(), 123, 0), messages[1])
 
         // 1. Bank Select MSB SysEx: AddrHigh=0x37, AddrMid=0x00, AddrLow=0x01, Data=63 (0x3F)
         val expectedMsb = byteArrayOf(
@@ -18,7 +22,7 @@ class YamahaSysExEncoderTest {
             0x37.toByte(), 0x00.toByte(), 0x01.toByte(), 0x3F.toByte(),
             0xF7.toByte()
         )
-        assertArrayEquals(expectedMsb, messages[0])
+        assertArrayEquals(expectedMsb, messages[2])
 
         // 2. Bank Select LSB SysEx: AddrHigh=0x37, AddrMid=0x00, AddrLow=0x02, Data=0 (0x00)
         val expectedLsb = byteArrayOf(
@@ -26,7 +30,7 @@ class YamahaSysExEncoderTest {
             0x37.toByte(), 0x00.toByte(), 0x02.toByte(), 0x00.toByte(),
             0xF7.toByte()
         )
-        assertArrayEquals(expectedLsb, messages[1])
+        assertArrayEquals(expectedLsb, messages[3])
 
         // 3. Program Number SysEx: AddrHigh=0x37, AddrMid=0x00, AddrLow=0x03, Data=0 (0x00)
         val expectedPc = byteArrayOf(
@@ -34,21 +38,25 @@ class YamahaSysExEncoderTest {
             0x37.toByte(), 0x00.toByte(), 0x03.toByte(), 0x00.toByte(),
             0xF7.toByte()
         )
-        assertArrayEquals(expectedPc, messages[2])
+        assertArrayEquals(expectedPc, messages[4])
 
         // 4. MIDI CC 0 (Bank MSB)
-        assertArrayEquals(byteArrayOf(0xB0.toByte(), 0x00.toByte(), 0x3F.toByte()), messages[3])
+        assertArrayEquals(byteArrayOf(0xB0.toByte(), 0x00.toByte(), 0x3F.toByte()), messages[5])
         // 5. MIDI CC 32 (Bank LSB)
-        assertArrayEquals(byteArrayOf(0xB0.toByte(), 0x20.toByte(), 0x00.toByte()), messages[4])
+        assertArrayEquals(byteArrayOf(0xB0.toByte(), 0x20.toByte(), 0x00.toByte()), messages[6])
         // 6. MIDI Program Change
-        assertArrayEquals(byteArrayOf(0xC0.toByte(), 0x00.toByte()), messages[5])
+        assertArrayEquals(byteArrayOf(0xC0.toByte(), 0x00.toByte()), messages[7])
     }
 
     @Test
     fun testVoiceChangeSysExForPart10Drums() {
         // Drum Kit for Part 10 (index 9), MSB 63, LSB 32 (0x20), PC 4 (0x04)
         val messages = YamahaSysExEncoder.createVoiceChangeMessages(9, 63, 32, 4)
-        assertEquals(6, messages.size)
+        assertEquals(8, messages.size)
+
+        // CC 64 and CC 123
+        assertArrayEquals(byteArrayOf(0xB9.toByte(), 64, 0), messages[0])
+        assertArrayEquals(byteArrayOf(0xB9.toByte(), 123, 0), messages[1])
 
         // MSB
         assertArrayEquals(
@@ -56,7 +64,7 @@ class YamahaSysExEncoderTest {
                 0xF0.toByte(), 0x43.toByte(), 0x10.toByte(), 0x7F.toByte(), 0x17.toByte(),
                 0x37.toByte(), 0x09.toByte(), 0x01.toByte(), 0x3F.toByte(), 0xF7.toByte()
             ),
-            messages[0]
+            messages[2]
         )
         // LSB
         assertArrayEquals(
@@ -64,7 +72,7 @@ class YamahaSysExEncoderTest {
                 0xF0.toByte(), 0x43.toByte(), 0x10.toByte(), 0x7F.toByte(), 0x17.toByte(),
                 0x37.toByte(), 0x09.toByte(), 0x02.toByte(), 0x20.toByte(), 0xF7.toByte()
             ),
-            messages[1]
+            messages[3]
         )
         // PC
         assertArrayEquals(
@@ -72,13 +80,13 @@ class YamahaSysExEncoderTest {
                 0xF0.toByte(), 0x43.toByte(), 0x10.toByte(), 0x7F.toByte(), 0x17.toByte(),
                 0x37.toByte(), 0x09.toByte(), 0x03.toByte(), 0x04.toByte(), 0xF7.toByte()
             ),
-            messages[2]
+            messages[4]
         )
 
         // MIDI CC 0, CC 32, PC on channel 10 (index 9)
-        assertArrayEquals(byteArrayOf(0xB9.toByte(), 0x00.toByte(), 0x3F.toByte()), messages[3])
-        assertArrayEquals(byteArrayOf(0xB9.toByte(), 0x20.toByte(), 0x20.toByte()), messages[4])
-        assertArrayEquals(byteArrayOf(0xC9.toByte(), 0x04.toByte()), messages[5])
+        assertArrayEquals(byteArrayOf(0xB9.toByte(), 0x00.toByte(), 0x3F.toByte()), messages[5])
+        assertArrayEquals(byteArrayOf(0xB9.toByte(), 0x20.toByte(), 0x20.toByte()), messages[6])
+        assertArrayEquals(byteArrayOf(0xC9.toByte(), 0x04.toByte()), messages[7])
     }
 
     @Test

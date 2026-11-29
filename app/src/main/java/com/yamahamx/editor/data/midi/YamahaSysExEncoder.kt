@@ -244,6 +244,10 @@ object YamahaSysExEncoder {
         val pcStatus = (0xC0 or clampedPart).toByte()
 
         return listOf(
+            // Pre-change silence: CC 64 = 0 (Sustain Off) and CC 123 = 0 (All Notes Off)
+            // Prevents stuck / ringing notes (such as bell / J-Pop timbres) without cutting reverb tail abruptly
+            createControlChangeMessage(clampedPart, 64, 0),
+            createControlChangeMessage(clampedPart, 123, 0),
             // SysEx Multi Part Parameter Change Sequence
             setPartBankMSB(clampedPart, clampedMsb),
             setPartBankLSB(clampedPart, clampedLsb),
@@ -750,6 +754,129 @@ object YamahaSysExEncoder {
             setPartVolume(9, clampedVol),
             setPartVolumeNative(9, clampedVol),
             createControlChangeMessage(9, 7, clampedVol)
+        )
+    }
+
+    // Multi Part Arpeggio Addresses (AddrHigh = 0x38, AddrMid = partIndex)
+    const val ADDR_HIGH_MULTI_PART_ARP: Byte = 0x38.toByte()
+    const val ADDR_LOW_PART_ARP_SWITCH: Byte = 0x00.toByte()
+
+    // Multi Common Addresses for Keyboard Mode and Split Point
+    const val ADDR_LOW_COMMON_KEYBOARD_MODE: Byte = 0x41.toByte()
+    const val ADDR_LOW_COMMON_SPLIT_POINT: Byte = 0x42.toByte()
+
+    // Multi Part Synthesis Addresses (AddrHigh = 0x37, AddrMid = partIndex)
+    const val ADDR_LOW_PART_DETUNE: Byte = 0x10.toByte()
+    const val ADDR_LOW_PART_AEG_ATTACK: Byte = 0x23.toByte()
+    const val ADDR_LOW_PART_AEG_DECAY: Byte = 0x24.toByte()
+    const val ADDR_LOW_PART_AEG_RELEASE: Byte = 0x26.toByte()
+
+    /**
+     * Sets the Arpeggio Switch for a Part (0x38 [partIndex] 0x00 [0=Off, 1=On]).
+     * SysEx: F0 43 10 7F 17 38 <pp> 00 <data> F7
+     */
+    fun setPartArpSwitch(partIndex: Int, enabled: Boolean): ByteArray {
+        val clampedPart = partIndex.coerceIn(0, 15).toByte()
+        return buildParamChange(
+            ADDR_HIGH_MULTI_PART_ARP,
+            clampedPart,
+            ADDR_LOW_PART_ARP_SWITCH,
+            if (enabled) 0x01.toByte() else 0x00.toByte()
+        )
+    }
+
+    /**
+     * Builds messages to turn OFF the Arpeggio Switch on all melodic parts (Part 1..9 and 11..16, excluding Drum Part 10).
+     */
+    fun createMelodicPartsArpOffMessages(): List<ByteArray> {
+        val list = mutableListOf<ByteArray>()
+        for (i in 0..15) {
+            if (i != 9) { // skip Part 10 (drums)
+                list.add(setPartArpSwitch(i, false))
+            }
+        }
+        return list
+    }
+
+    /**
+     * Sets Multi Common Keyboard Mode (0 = Single, 1 = Layer, 2 = Split).
+     * SysEx: F0 43 10 7F 17 36 00 41 <mode> F7
+     */
+    fun setKeyboardMode(mode: Int): ByteArray {
+        return buildParamChange(
+            ADDR_HIGH_MULTI_COMMON,
+            0x00.toByte(),
+            ADDR_LOW_COMMON_KEYBOARD_MODE,
+            mode.coerceIn(0, 2).toByte()
+        )
+    }
+
+    /**
+     * Sets Multi Common Split Point (MIDI Note 1..127, default C3 = 60 / 0x3C or 0x48).
+     * SysEx: F0 43 10 7F 17 36 00 42 <note> F7
+     */
+    fun setSplitPoint(note: Int): ByteArray {
+        return buildParamChange(
+            ADDR_HIGH_MULTI_COMMON,
+            0x00.toByte(),
+            ADDR_LOW_COMMON_SPLIT_POINT,
+            note.coerceIn(1, 127).toByte()
+        )
+    }
+
+    /**
+     * Sets Part Detune (2 bytes: default 0x08 0x00 = centered 0.0 Hz).
+     * SysEx: F0 43 10 7F 17 37 <pp> 10 <msb> <lsb> F7
+     */
+    fun setPartDetune(partIndex: Int, msb: Int = 0x08, lsb: Int = 0x00): ByteArray {
+        val clampedPart = partIndex.coerceIn(0, 15).toByte()
+        return buildMultiByteParamChange(
+            ADDR_HIGH_MULTI_PART,
+            clampedPart,
+            ADDR_LOW_PART_DETUNE,
+            byteArrayOf(msb.toByte(), lsb.toByte())
+        )
+    }
+
+    /**
+     * Sets Part AEG Attack Time via SysEx (0..127, default 64 = 0x40).
+     * SysEx: F0 43 10 7F 17 37 <pp> 23 <attack> F7
+     */
+    fun setPartAegAttack(partIndex: Int, attack: Int): ByteArray {
+        val clampedPart = partIndex.coerceIn(0, 15).toByte()
+        return buildParamChange(
+            ADDR_HIGH_MULTI_PART,
+            clampedPart,
+            ADDR_LOW_PART_AEG_ATTACK,
+            attack.coerceIn(0, 127).toByte()
+        )
+    }
+
+    /**
+     * Sets Part AEG Decay Time via SysEx (0..127, default 64 = 0x40).
+     * SysEx: F0 43 10 7F 17 37 <pp> 24 <decay> F7
+     */
+    fun setPartAegDecay(partIndex: Int, decay: Int): ByteArray {
+        val clampedPart = partIndex.coerceIn(0, 15).toByte()
+        return buildParamChange(
+            ADDR_HIGH_MULTI_PART,
+            clampedPart,
+            ADDR_LOW_PART_AEG_DECAY,
+            decay.coerceIn(0, 127).toByte()
+        )
+    }
+
+    /**
+     * Sets Part AEG Release Time via SysEx (0..127, default 64 = 0x40).
+     * SysEx: F0 43 10 7F 17 37 <pp> 26 <release> F7
+     */
+    fun setPartAegRelease(partIndex: Int, release: Int): ByteArray {
+        val clampedPart = partIndex.coerceIn(0, 15).toByte()
+        return buildParamChange(
+            ADDR_HIGH_MULTI_PART,
+            clampedPart,
+            ADDR_LOW_PART_AEG_RELEASE,
+            release.coerceIn(0, 127).toByte()
         )
     }
 }

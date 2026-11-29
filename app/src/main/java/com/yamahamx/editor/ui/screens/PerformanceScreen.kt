@@ -95,7 +95,7 @@ fun PerformanceScreen(
         factory = object : androidx.lifecycle.ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
-                return RhythmViewModel(app.midiConnectionManager) as T
+                return RhythmViewModel(app.midiConnectionManager, context) as T
             }
         }
     )
@@ -680,9 +680,12 @@ fun PerformanceScreen(
                         )
                     }
                     ViewMode.RHYTHM -> {
+                        val isPart10Muted = state.parts.getOrNull(9)?.isMuted ?: false
                         RhythmScreen(
-                            modifier = Modifier.fillMaxSize(),
-                            viewModel = activeRhythmViewModel
+                            viewModel = activeRhythmViewModel,
+                            isPart10Muted = isPart10Muted,
+                            onUnmutePart10 = { viewModel.unmutePart10ForRhythm() },
+                            modifier = Modifier.fillMaxSize()
                         )
                     }
                 }
