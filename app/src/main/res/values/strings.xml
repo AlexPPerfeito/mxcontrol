@@ -14,6 +14,8 @@
     <string name="nav_tab_setlist_caps">SETLIST</string>
     <string name="nav_tab_midi_cc">MIDI / CC</string>
     <string name="nav_tab_midi_cc_caps">MIDI / CC</string>
+    <string name="nav_tab_rhythm">Ritmos</string>
+    <string name="nav_tab_rhythm_caps">RITMOS</string>
 
     <!-- Status de Conexão no Header -->
     <string name="connected">Conectado</string>

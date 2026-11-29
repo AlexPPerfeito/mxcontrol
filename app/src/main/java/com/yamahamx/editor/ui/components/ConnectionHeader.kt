@@ -162,6 +162,19 @@ fun ConnectionHeader(
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
                         )
                     }
+                    Surface(
+                        color = if (currentViewMode == ViewMode.RHYTHM) YamahaCyan else Color.Transparent,
+                        shape = RoundedCornerShape(4.dp),
+                        modifier = Modifier.clickable { onViewModeChange(ViewMode.RHYTHM) }
+                    ) {
+                        Text(
+                            text = stringResource(R.string.nav_tab_rhythm_caps),
+                            color = if (currentViewMode == ViewMode.RHYTHM) Color.Black else SynthMutedGray,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                        )
+                    }
                 }
 
                 // Middle: Device selection dropdown trigger (weight applied so device name ellipses without squeezing action buttons)

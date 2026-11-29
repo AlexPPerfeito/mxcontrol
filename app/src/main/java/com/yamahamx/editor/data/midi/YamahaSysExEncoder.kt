@@ -665,5 +665,92 @@ object YamahaSysExEncoder {
     fun toHexString(bytes: ByteArray): String {
         return bytes.joinToString(" ") { String.format("%02X", it) }
     }
+
+    // Rhythm Pattern Addresses (AddrHigh = 0x36, AddrMid = 0x00, AddrLow = 0x47 / 0x49)
+    const val ADDR_LOW_COMMON_RHYTHM_PATTERN_NO: Byte = 0x47.toByte()
+    const val ADDR_LOW_COMMON_AUTO_KEY_ON_START: Byte = 0x49.toByte()
+
+    // Multi Tempo Address (AddrHigh = 0x36, AddrMid = 0x30, AddrLow = 0x02)
+    const val ADDR_MID_COMMON_TEMPO: Byte = 0x30.toByte()
+    const val ADDR_LOW_COMMON_TEMPO: Byte = 0x02.toByte()
+
+    // Realtime Transport constants
+    val MIDI_REALTIME_START: ByteArray = byteArrayOf(0xFA.toByte())
+    val MIDI_REALTIME_CONTINUE: ByteArray = byteArrayOf(0xFB.toByte())
+    val MIDI_REALTIME_STOP: ByteArray = byteArrayOf(0xFC.toByte())
+
+    /**
+     * Sets the Rhythm Pattern Number (1..208) on Yamaha MX Multi Common.
+     * SysEx Address: 36 00 47 (2 bytes: MSB, LSB)
+     * idx = patternNumber - 1 (0..207)
+     * msb = idx / 128 (0x00 or 0x01)
+     * lsb = idx % 128 (0x00..0x7F)
+     */
+    fun setRhythmPattern(patternNumber: Int): ByteArray {
+        val clampedIdx = (patternNumber - 1).coerceIn(0, 207)
+        val msb = (clampedIdx / 128).toByte()
+        val lsb = (clampedIdx % 128).toByte()
+        return buildMultiByteParamChange(
+            ADDR_HIGH_MULTI_COMMON,
+            0x00.toByte(),
+            ADDR_LOW_COMMON_RHYTHM_PATTERN_NO,
+            byteArrayOf(msb, lsb)
+        )
+    }
+
+    /**
+     * Sets Auto Key On Start (starts rhythm pattern playback when keys are pressed).
+     * SysEx Address: 36 00 49 (1 byte: 0 = Off, 1 = On)
+     */
+    fun setAutoKeyOnStart(enabled: Boolean): ByteArray {
+        return buildParamChange(
+            ADDR_HIGH_MULTI_COMMON,
+            0x00.toByte(),
+            ADDR_LOW_COMMON_AUTO_KEY_ON_START,
+            if (enabled) 0x01.toByte() else 0x00.toByte()
+        )
+    }
+
+    /**
+     * Sets Performance / Rhythm Tempo (5..300 BPM).
+     * SysEx Address: 36 30 02 (2 bytes: MSB, LSB)
+     * msb = bpm / 128
+     * lsb = bpm % 128
+     */
+    fun setRhythmTempo(bpm: Int): ByteArray {
+        val clampedBpm = bpm.coerceIn(5, 300)
+        val msb = (clampedBpm / 128).toByte()
+        val lsb = (clampedBpm % 128).toByte()
+        return buildMultiByteParamChange(
+            ADDR_HIGH_MULTI_COMMON,
+            ADDR_MID_COMMON_TEMPO,
+            ADDR_LOW_COMMON_TEMPO,
+            byteArrayOf(msb, lsb)
+        )
+    }
+
+    /**
+     * Sets the Drum Kit on Part 10 (MIDI Channel 10 = index 9) using both SysEx and standard MIDI CC/PC.
+     */
+    fun createPart10DrumKitMessages(bankMsb: Int, bankLsb: Int, programChange: Int): List<ByteArray> {
+        return createVoiceChangeMessages(
+            partIndex = 9,
+            msb = bankMsb,
+            lsb = bankLsb,
+            programChange = programChange
+        )
+    }
+
+    /**
+     * Sets the Volume on Part 10 (MIDI Channel 10 = index 9) using both SysEx and CC 7.
+     */
+    fun createPart10VolumeMessages(volume: Int): List<ByteArray> {
+        val clampedVol = volume.coerceIn(0, 127)
+        return listOf(
+            setPartVolume(9, clampedVol),
+            setPartVolumeNative(9, clampedVol),
+            createControlChangeMessage(9, 7, clampedVol)
+        )
+    }
 }
 

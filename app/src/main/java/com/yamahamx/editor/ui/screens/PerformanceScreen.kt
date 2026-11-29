@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.*
@@ -48,13 +49,15 @@ import com.yamahamx.editor.ui.components.SaveToKeyboardDialog
 import com.yamahamx.editor.ui.components.SplitKeyboardVisualizer
 import com.yamahamx.editor.ui.theme.*
 import com.yamahamx.editor.ui.viewmodel.PerformanceViewModel
+import com.yamahamx.editor.ui.viewmodel.RhythmViewModel
 import com.yamahamx.editor.util.ReviewPromptManager
 
 enum class ViewMode {
     DETAIL,
     MIXER,
     SETLIST,
-    MIDI_CC
+    MIDI_CC,
+    RHYTHM
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -83,9 +86,20 @@ fun PerformanceScreen(
     onToggleMute: (Int) -> Unit,
     onToggleSolo: (Int) -> Unit,
     onModulationChange: (Int, Int) -> Unit = { _, _ -> },
+    rhythmViewModel: RhythmViewModel? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val app = context.applicationContext as com.yamahamx.editor.YamahaMxApp
+    val defaultRhythmViewModel: RhythmViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
+        factory = object : androidx.lifecycle.ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
+                return RhythmViewModel(app.midiConnectionManager) as T
+            }
+        }
+    )
+    val activeRhythmViewModel = rhythmViewModel ?: defaultRhythmViewModel
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE ||
         configuration.screenWidthDp > configuration.screenHeightDp
@@ -291,6 +305,32 @@ fun PerformanceScreen(
                                 ),
                                 border = null
                             )
+
+                            FilterChip(
+                                selected = currentViewMode == ViewMode.RHYTHM,
+                                onClick = { currentViewMode = ViewMode.RHYTHM },
+                                label = {
+                                    Text(
+                                        stringResource(R.string.nav_tab_rhythm),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Default.MusicNote, contentDescription = null, modifier = Modifier.size(15.dp))
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = YamahaCyan,
+                                    selectedLabelColor = Color.Black,
+                                    selectedLeadingIconColor = Color.Black,
+                                    containerColor = Color.Transparent,
+                                    labelColor = SynthMutedGray,
+                                    iconColor = SynthMutedGray
+                                ),
+                                border = null
+                            )
                         }
 
                         // Dynamic Left Scroll Indicator "<<"
@@ -439,8 +479,8 @@ fun PerformanceScreen(
                 }
             } else {
                 // In Landscape:
-                // Only render SplitKeyboardVisualizer on DETAIL (Parte) and MIXER tabs; NEVER on SETLIST or MIDI_CC
-                if (currentViewMode != ViewMode.SETLIST && currentViewMode != ViewMode.MIDI_CC) {
+                // Only render SplitKeyboardVisualizer on DETAIL (Parte) and MIXER tabs; NEVER on SETLIST, MIDI_CC or RHYTHM
+                if (currentViewMode != ViewMode.SETLIST && currentViewMode != ViewMode.MIDI_CC && currentViewMode != ViewMode.RHYTHM) {
                     val currentPartIndex = if (currentViewMode == ViewMode.MIXER) state.activeFocusedPartIndex else state.selectedPartIndex
 
                     SplitKeyboardVisualizer(
@@ -637,6 +677,12 @@ fun PerformanceScreen(
                         MidiSettingsScreen(
                             modifier = Modifier.fillMaxSize(),
                             viewModel = viewModel
+                        )
+                    }
+                    ViewMode.RHYTHM -> {
+                        RhythmScreen(
+                            modifier = Modifier.fillMaxSize(),
+                            viewModel = activeRhythmViewModel
                         )
                     }
                 }

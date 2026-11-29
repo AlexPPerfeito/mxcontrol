@@ -53,3 +53,7 @@ captures/
 # OS generated files
 .DS_Store
 Thumbs.db
+
+# Documentation / Heavy Manuals
+Manuais/
+
