@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yamahamx.editor.data.midi.MidiConnectionManager
+import com.yamahamx.editor.data.midi.MidiVoiceEvent
 import com.yamahamx.editor.data.midi.YamahaSysExEncoder
 import com.yamahamx.editor.data.model.DrumKit
 import com.yamahamx.editor.data.model.RhythmPattern
@@ -44,10 +45,29 @@ class RhythmViewModel(
 
     private val tapTimestamps = mutableListOf<Long>()
 
+    var isPart10MutedSupplier: (() -> Boolean)? = null
+    var onUnmutePart10Handler: (() -> Unit)? = null
+
     init {
         viewModelScope.launch {
             midiManager.isConnected.collect { connected ->
                 _uiState.update { it.copy(isConnected = connected) }
+            }
+        }
+
+        // Listen for incoming Note On events from USB MIDI (synthesizer keys) for Auto Key On Start
+        viewModelScope.launch {
+            midiManager.midiVoiceEventFlow.collect { event ->
+                if (event is MidiVoiceEvent.NoteOn && event.velocity > 0) {
+                    val currentState = _uiState.value
+                    if (currentState.isAutoKeyOnStart && currentState.transportState != RhythmTransportState.PLAYING) {
+                        Log.d("MX_RHYTHM", "Auto Key On Start triggered by Note On (ch=${event.channel}, note=${event.note}, vel=${event.velocity})")
+                        if (isPart10MutedSupplier?.invoke() == true) {
+                            onUnmutePart10Handler?.invoke()
+                        }
+                        startRhythm()
+                    }
+                }
             }
         }
     }

@@ -78,6 +78,11 @@ fun RhythmScreen(
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE ||
             configuration.screenWidthDp > configuration.screenHeightDp
 
+    LaunchedEffect(isPart10Muted, onUnmutePart10) {
+        viewModel.isPart10MutedSupplier = { isPart10Muted }
+        viewModel.onUnmutePart10Handler = onUnmutePart10
+    }
+
     var showDrumKitDialog by remember { mutableStateOf(false) }
     var showUnmutePart10Dialog by remember { mutableStateOf(false) }
     var showManualBpmDialog by remember { mutableStateOf(false) }
@@ -158,7 +163,7 @@ fun RhythmScreen(
                         onIncrease = { viewModel.increaseBpm(1) },
                         onDecrease = { viewModel.decreaseBpm(1) },
                         onTapTempo = { viewModel.onTapTempo() },
-                        onBpmLongClick = {
+                        onBpmClick = {
                             val bpmStr = state.bpm.toString()
                             manualBpmValue = TextFieldValue(bpmStr, selection = TextRange(0, bpmStr.length))
                             showManualBpmDialog = true
@@ -239,7 +244,7 @@ fun RhythmScreen(
                             onIncrease = { viewModel.increaseBpm(1) },
                             onDecrease = { viewModel.decreaseBpm(1) },
                             onTapTempo = { viewModel.onTapTempo() },
-                            onBpmLongClick = {
+                            onBpmClick = {
                                 val bpmStr = state.bpm.toString()
                                 manualBpmValue = TextFieldValue(bpmStr, selection = TextRange(0, bpmStr.length))
                                 showManualBpmDialog = true
@@ -640,7 +645,7 @@ private fun BpmControlCard(
     onIncrease: () -> Unit,
     onDecrease: () -> Unit,
     onTapTempo: () -> Unit,
-    onBpmLongClick: () -> Unit = {}
+    onBpmClick: () -> Unit = {}
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = SynthCardBackground),
@@ -652,99 +657,116 @@ private fun BpmControlCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            // Linha superior: Mostrador numérico clicável de BPM e botões - e + bem espaçados
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                // Container visual clicável para edição manual do BPM
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = Color(0xFF1B202D),
+                    border = CardDefaults.outlinedCardBorder().copy(brush = SolidColor(SynthCardBorder)),
                     modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(RoundedCornerShape(6.dp))
                         .combinedClickable(
-                            onClick = {},
-                            onLongClick = onBpmLongClick
+                            onClick = onBpmClick,
+                            onLongClick = onBpmClick
                         )
-                        .padding(horizontal = 4.dp, vertical = 2.dp)
                 ) {
-                    Text(
-                        text = "$bpm",
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.Black,
-                        fontFamily = FontFamily.Monospace,
-                        color = YamahaCyan
-                    )
-                    Spacer(modifier = Modifier.width(3.dp))
-                    Text(
-                        text = "BPM",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = SynthMutedGray
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = "$bpm",
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Black,
+                            fontFamily = FontFamily.Monospace,
+                            color = YamahaCyan
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "BPM",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = SynthMutedGray
+                        )
+                    }
                 }
 
+                // Botões - e + separados e bem espaçados
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     FilledTonalIconButton(
                         onClick = onDecrease,
-                        modifier = Modifier.size(26.dp),
+                        modifier = Modifier.size(32.dp),
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
                             containerColor = Color(0xFF232936),
                             contentColor = SynthLightText
                         )
                     ) {
-                        Icon(Icons.Default.Remove, contentDescription = "-1 BPM", modifier = Modifier.size(14.dp))
+                        Icon(Icons.Default.Remove, contentDescription = "-1 BPM", modifier = Modifier.size(16.dp))
                     }
 
                     FilledTonalIconButton(
                         onClick = onIncrease,
-                        modifier = Modifier.size(26.dp),
+                        modifier = Modifier.size(32.dp),
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
                             containerColor = Color(0xFF232936),
                             contentColor = SynthLightText
                         )
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = "+1 BPM", modifier = Modifier.size(14.dp))
-                    }
-
-                    Button(
-                        onClick = onTapTempo,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = YamahaGold,
-                            contentColor = Color.Black
-                        ),
-                        shape = RoundedCornerShape(6.dp),
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                        modifier = Modifier.height(26.dp)
-                    ) {
-                        Text(
-                            text = "TAP",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Black,
-                            maxLines = 1,
-                            softWrap = false
-                        )
+                        Icon(Icons.Default.Add, contentDescription = "+1 BPM", modifier = Modifier.size(16.dp))
                     }
                 }
             }
 
-            Slider(
-                value = bpm.toFloat(),
-                onValueChange = { onBpmChange(it.roundToInt()) },
-                valueRange = 40f..240f,
-                colors = SliderDefaults.colors(
-                    thumbColor = YamahaCyan,
-                    activeTrackColor = YamahaCyan,
-                    inactiveTrackColor = SynthCardBorder
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(20.dp)
-            )
+            // Linha inferior: Slider de BPM e botão TAP ao lado direito
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Slider(
+                    value = bpm.toFloat(),
+                    onValueChange = { onBpmChange(it.roundToInt()) },
+                    valueRange = 40f..240f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = YamahaCyan,
+                        activeTrackColor = YamahaCyan,
+                        inactiveTrackColor = SynthCardBorder
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(20.dp)
+                )
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Button(
+                    onClick = onTapTempo,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = YamahaGold,
+                        contentColor = Color.Black
+                    ),
+                    shape = RoundedCornerShape(6.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.height(28.dp)
+                ) {
+                    Text(
+                        text = "TAP",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Black,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
         }
     }
 }
