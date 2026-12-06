@@ -5,6 +5,7 @@ import com.yamahamx.editor.data.model.MultiPartState
 import com.yamahamx.editor.data.model.PerformanceState
 import com.yamahamx.editor.data.model.SavedPerformance
 import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
@@ -126,5 +127,116 @@ class PerformanceStorageRepositoryTest {
         assertNotEquals(imported1.id, replaced[0].id)
         assertNotEquals(imported2.id, replaced[1].id)
         assertNotEquals(replaced[0].id, replaced[1].id)
+    }
+
+    @Test
+    fun testBuildAndParseBackupJson_roundTripWithFavoriteRhythms() {
+        val p1 = createSamplePerformance("Worship Live", "Igreja")
+        val p2 = createSamplePerformance("Pop Groove", "Pop")
+        val favoriteRhythms = setOf(42, 1, 105, 12)
+
+        val exportedJson = PerformanceStorageRepository.buildBackupJson(
+            performances = listOf(p1, p2),
+            favoriteRhythms = favoriteRhythms
+        )
+
+        val root = JSONObject(exportedJson)
+        assertTrue(root.has(PerformanceStorageRepository.BACKUP_KEY_PERFORMANCES))
+        assertTrue(root.has(PerformanceStorageRepository.BACKUP_KEY_FAVORITE_RHYTHMS))
+
+        val payload = PerformanceStorageRepository.parseBackupJson(exportedJson)
+        assertNotNull(payload)
+        assertEquals(2, payload?.performances?.size)
+        assertEquals("Worship Live", payload?.performances?.get(0)?.name)
+        assertEquals("Pop Groove", payload?.performances?.get(1)?.name)
+        assertEquals(setOf(1, 12, 42, 105), payload?.favoriteRhythms)
+
+        // parsePerformancesJson remains compatible with the new backup envelope
+        val performancesOnly = PerformanceStorageRepository.parsePerformancesJson(exportedJson)
+        assertNotNull(performancesOnly)
+        assertEquals(2, performancesOnly?.size)
+    }
+
+    @Test
+    fun testParseBackupJson_legacyFormatsWithoutFavoriteRhythms() {
+        val p1 = createSamplePerformance("Legacy Array Preset", "Rock")
+
+        // 1. Legacy top-level JSONArray
+        val legacyArrayJson = JSONArray().apply { put(p1.toJson()) }.toString()
+        val arrayPayload = PerformanceStorageRepository.parseBackupJson(legacyArrayJson)
+        assertNotNull(arrayPayload)
+        assertEquals(1, arrayPayload?.performances?.size)
+        assertNull(arrayPayload?.favoriteRhythms)
+
+        // 2. Object without favoriteRhythms key
+        val objWithoutFavs = JSONObject().apply {
+            put("performances", JSONArray().apply { put(p1.toJson()) })
+        }.toString()
+        val missingKeyPayload = PerformanceStorageRepository.parseBackupJson(objWithoutFavs)
+        assertNotNull(missingKeyPayload)
+        assertEquals(1, missingKeyPayload?.performances?.size)
+        assertNull(missingKeyPayload?.favoriteRhythms)
+
+        // 3. Object with explicit null favoriteRhythms
+        val objNullFavs = JSONObject().apply {
+            put("performances", JSONArray().apply { put(p1.toJson()) })
+            put("favoriteRhythms", JSONObject.NULL)
+        }.toString()
+        val nullKeyPayload = PerformanceStorageRepository.parseBackupJson(objNullFavs)
+        assertNotNull(nullKeyPayload)
+        assertEquals(1, nullKeyPayload?.performances?.size)
+        assertNull(nullKeyPayload?.favoriteRhythms)
+    }
+
+    @Test
+    fun testMergeFavoriteRhythms_mergeReplaceAndLegacyNull() {
+        val existing = setOf(3, 15, 42)
+        val imported = setOf(15, 88, 120)
+
+        // Merge mode combines existing and imported
+        val merged = PerformanceStorageRepository.mergeFavoriteRhythms(
+            existing = existing,
+            imported = imported,
+            replaceAll = false
+        )
+        assertEquals(setOf(3, 15, 42, 88, 120), merged)
+
+        // Replace mode overwrites with imported set
+        val replaced = PerformanceStorageRepository.mergeFavoriteRhythms(
+            existing = existing,
+            imported = imported,
+            replaceAll = true
+        )
+        assertEquals(setOf(15, 88, 120), replaced)
+
+        // Legacy backup (imported == null) preserves existing favorites even when replaceAll = true
+        assertEquals(
+            existing,
+            PerformanceStorageRepository.mergeFavoriteRhythms(existing, null, replaceAll = false)
+        )
+        assertEquals(
+            existing,
+            PerformanceStorageRepository.mergeFavoriteRhythms(existing, null, replaceAll = true)
+        )
+    }
+
+    @Test
+    fun testParseBackupJson_acceptsStringIdsAndFiltersInvalidEntries() {
+        val p1 = createSamplePerformance("Mixed IDs", "Jazz")
+        val json = JSONObject().apply {
+            put("performances", JSONArray().apply { put(p1.toJson()) })
+            put("favoriteRhythms", JSONArray().apply {
+                put(7)
+                put("24")
+                put("invalid")
+                put(0)
+                put(999)
+                put(208)
+            })
+        }.toString()
+
+        val payload = PerformanceStorageRepository.parseBackupJson(json)
+        assertNotNull(payload)
+        assertEquals(setOf(7, 24, 208), payload?.favoriteRhythms)
     }
 }

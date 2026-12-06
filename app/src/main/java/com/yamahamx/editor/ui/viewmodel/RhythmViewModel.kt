@@ -1,6 +1,7 @@
 package com.yamahamx.editor.ui.viewmodel
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -35,7 +36,13 @@ class RhythmViewModel(
     context: Context? = null
 ) : ViewModel() {
 
-    private val prefs = context?.applicationContext?.getSharedPreferences("mx_rhythm_prefs", Context.MODE_PRIVATE)
+    companion object {
+        const val PREFS_NAME = "mx_rhythm_prefs"
+        const val KEY_FAVORITE_PATTERNS = "favorite_patterns"
+    }
+
+    private val prefs = (context?.applicationContext ?: context)
+        ?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     private val _uiState = MutableStateFlow(RhythmUiState())
     val uiState: StateFlow<RhythmUiState> = _uiState.asStateFlow()
@@ -43,12 +50,20 @@ class RhythmViewModel(
     private val _favoritePatternNumbers = MutableStateFlow<Set<Int>>(loadFavorites())
     val favoritePatternNumbers: StateFlow<Set<Int>> = _favoritePatternNumbers.asStateFlow()
 
+    private val prefsChangeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == KEY_FAVORITE_PATTERNS || key == null) {
+            _favoritePatternNumbers.value = loadFavorites()
+        }
+    }
+
     private val tapTimestamps = mutableListOf<Long>()
 
     var isPart10MutedSupplier: (() -> Boolean)? = null
     var onUnmutePart10Handler: (() -> Unit)? = null
 
     init {
+        prefs?.registerOnSharedPreferenceChangeListener(prefsChangeListener)
+
         viewModelScope.launch {
             midiManager.isConnected.collect { connected ->
                 _uiState.update { it.copy(isConnected = connected) }
@@ -72,15 +87,24 @@ class RhythmViewModel(
         }
     }
 
+    override fun onCleared() {
+        prefs?.unregisterOnSharedPreferenceChangeListener(prefsChangeListener)
+        super.onCleared()
+    }
+
     private fun loadFavorites(): Set<Int> {
-        val rawSet = prefs?.getStringSet("favorite_patterns", emptySet()) ?: emptySet()
+        val rawSet = prefs?.getStringSet(KEY_FAVORITE_PATTERNS, emptySet()) ?: emptySet()
         return rawSet.mapNotNull { it.toIntOrNull() }.toSet()
+    }
+
+    fun reloadFavorites() {
+        _favoritePatternNumbers.value = loadFavorites()
     }
 
     fun addFavorite(patternNumber: Int) {
         val current = _favoritePatternNumbers.value.toMutableSet()
         if (current.add(patternNumber)) {
-            prefs?.edit()?.putStringSet("favorite_patterns", current.map { it.toString() }.toSet())?.apply()
+            prefs?.edit()?.putStringSet(KEY_FAVORITE_PATTERNS, current.map { it.toString() }.toSet())?.apply()
             _favoritePatternNumbers.value = current
         }
     }
@@ -88,7 +112,7 @@ class RhythmViewModel(
     fun removeFavorite(patternNumber: Int) {
         val current = _favoritePatternNumbers.value.toMutableSet()
         if (current.remove(patternNumber)) {
-            prefs?.edit()?.putStringSet("favorite_patterns", current.map { it.toString() }.toSet())?.apply()
+            prefs?.edit()?.putStringSet(KEY_FAVORITE_PATTERNS, current.map { it.toString() }.toSet())?.apply()
             _favoritePatternNumbers.value = current
         }
     }

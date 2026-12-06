@@ -10,6 +10,11 @@ import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 
+data class BackupPayload(
+    val performances: List<SavedPerformance>,
+    val favoriteRhythms: Set<Int>? = null
+)
+
 /**
  * Manages local persistence, CRUD and JSON import/export of user Performances in internal storage.
  */
@@ -19,6 +24,10 @@ class PerformanceStorageRepository(private val context: Context) {
         private const val TAG = "PerfStorageRepo"
         private const val FILE_NAME = "performances.json"
         private const val PREFS_CATEGORIES_KEY = "custom_setlist_categories"
+        const val RHYTHM_PREFS_NAME = "mx_rhythm_prefs"
+        const val RHYTHM_PREFS_FAVORITES_KEY = "favorite_patterns"
+        const val BACKUP_KEY_PERFORMANCES = "performances"
+        const val BACKUP_KEY_FAVORITE_RHYTHMS = "favoriteRhythms"
 
         val DEFAULT_CATEGORIES = listOf("GERAL", "ROCK", "IGREJA", "POP", "JAZZ", "ENSAIO")
         val PRESET_TAGS: List<String>
@@ -30,31 +39,75 @@ class PerformanceStorageRepository(private val context: Context) {
         const val PROMO_END_TIMESTAMP   = 1794106800000L
 
         /**
-         * Parses and validates a JSON string representing a list of SavedPerformances.
-         * Returns the list of parsed performances if valid, or null if invalid or empty.
+         * Builds the full backup JSON object including saved performances and favorite rhythm IDs.
          */
-        fun parsePerformancesJson(jsonString: String): List<SavedPerformance>? {
+        fun buildBackupJson(
+            performances: List<SavedPerformance>,
+            favoriteRhythms: Set<Int>
+        ): String {
+            val root = JSONObject()
+            val perfArray = JSONArray()
+            performances.forEach { perfArray.put(it.toJson()) }
+            root.put(BACKUP_KEY_PERFORMANCES, perfArray)
+
+            val favArray = JSONArray()
+            favoriteRhythms.sorted().forEach { favArray.put(it) }
+            root.put(BACKUP_KEY_FAVORITE_RHYTHMS, favArray)
+
+            return root.toString(2)
+        }
+
+        /**
+         * Parses a backup JSON string (either the modern object format with performances + optional
+         * favoriteRhythms, a single performance object, or the legacy top-level JSONArray).
+         * Returns null if invalid or if no performances are present.
+         */
+        fun parseBackupJson(jsonString: String): BackupPayload? {
             return try {
                 val trimmed = jsonString.trim().removePrefix("\uFEFF").trim()
                 if (trimmed.isEmpty()) return null
                 if (trimmed.startsWith("{")) {
                     val obj = JSONObject(trimmed)
-                    if (obj.has("performances")) {
-                        val arr = obj.getJSONArray("performances")
+                    val favorites: Set<Int>? = if (
+                        obj.has(BACKUP_KEY_FAVORITE_RHYTHMS) && !obj.isNull(BACKUP_KEY_FAVORITE_RHYTHMS)
+                    ) {
+                        val favArr = obj.optJSONArray(BACKUP_KEY_FAVORITE_RHYTHMS)
+                        if (favArr != null) {
+                            val favSet = linkedSetOf<Int>()
+                            for (i in 0 until favArr.length()) {
+                                val raw = favArr.opt(i)
+                                val parsedNum = when (raw) {
+                                    is Number -> raw.toInt()
+                                    is String -> raw.trim().toIntOrNull()
+                                    else -> null
+                                }
+                                if (parsedNum != null && parsedNum in 1..208) {
+                                    favSet.add(parsedNum)
+                                }
+                            }
+                            favSet
+                        } else {
+                            null
+                        }
+                    } else {
+                        null
+                    }
+
+                    if (obj.has(BACKUP_KEY_PERFORMANCES)) {
+                        val arr = obj.getJSONArray(BACKUP_KEY_PERFORMANCES)
                         if (arr.length() == 0) return null
                         val list = mutableListOf<SavedPerformance>()
                         for (i in 0 until arr.length()) {
                             list.add(SavedPerformance.fromJson(arr.getJSONObject(i)))
                         }
-                        return if (list.isEmpty()) null else list
+                        return if (list.isEmpty()) null else BackupPayload(list, favorites)
                     }
                     if (obj.has("parts")) {
                         val perf = SavedPerformance.fromJson(obj)
-                        return if (perf.parts.isEmpty()) null else listOf(perf)
+                        return if (perf.parts.isEmpty()) null else BackupPayload(listOf(perf), favorites)
                     }
                     return null
                 }
-                if (trimmed.isEmpty()) return null
                 val jsonArray = JSONArray(trimmed)
                 if (jsonArray.length() == 0) return null
                 val list = mutableListOf<SavedPerformance>()
@@ -62,10 +115,18 @@ class PerformanceStorageRepository(private val context: Context) {
                     val item = SavedPerformance.fromJson(jsonArray.getJSONObject(i))
                     list.add(item)
                 }
-                if (list.isEmpty()) null else list
+                if (list.isEmpty()) null else BackupPayload(list, favoriteRhythms = null)
             } catch (e: Exception) {
                 null
             }
+        }
+
+        /**
+         * Parses and validates a JSON string representing a list of SavedPerformances.
+         * Returns the list of parsed performances if valid, or null if invalid or empty.
+         */
+        fun parsePerformancesJson(jsonString: String): List<SavedPerformance>? {
+            return parseBackupJson(jsonString)?.performances
         }
 
         /**
@@ -84,9 +145,24 @@ class PerformanceStorageRepository(private val context: Context) {
                 processed + existing
             }
         }
+
+        /**
+         * Pure function to merge or replace favorite rhythm pattern numbers.
+         * If [imported] is null (legacy backup without favoriteRhythms), keeps [existing] untouched.
+         */
+        fun mergeFavoriteRhythms(
+            existing: Set<Int>,
+            imported: Set<Int>?,
+            replaceAll: Boolean
+        ): Set<Int> {
+            if (imported == null) return existing
+            return if (replaceAll) imported else existing + imported
+        }
     }
 
     private val prefs = context.getSharedPreferences("yamaha_mx_prefs", Context.MODE_PRIVATE)
+    private val rhythmPrefs = (context.applicationContext ?: context)
+        .getSharedPreferences(RHYTHM_PREFS_NAME, Context.MODE_PRIVATE)
 
     @Synchronized
     fun getCategories(): List<String> {
@@ -302,11 +378,24 @@ class PerformanceStorageRepository(private val context: Context) {
     }
 
     @Synchronized
+    fun getFavoriteRhythms(): Set<Int> {
+        val rawSet = rhythmPrefs.getStringSet(RHYTHM_PREFS_FAVORITES_KEY, emptySet()) ?: emptySet()
+        return rawSet.mapNotNull { it.toIntOrNull() }.filter { it in 1..208 }.toSet()
+    }
+
+    @Synchronized
+    fun saveFavoriteRhythms(favorites: Set<Int>) {
+        val stringSet = favorites.filter { it in 1..208 }.map { it.toString() }.toSet()
+        rhythmPrefs.edit()
+            .putStringSet(RHYTHM_PREFS_FAVORITES_KEY, stringSet)
+            .apply()
+    }
+
+    @Synchronized
     fun exportJson(): String {
         val list = getAllPerformances()
-        val jsonArray = JSONArray()
-        list.forEach { jsonArray.put(it.toJson()) }
-        return jsonArray.toString(2)
+        val favorites = getFavoriteRhythms()
+        return buildBackupJson(list, favorites)
     }
 
     @Synchronized
@@ -333,8 +422,17 @@ class PerformanceStorageRepository(private val context: Context) {
 
     @Synchronized
     fun importJson(jsonString: String, replaceAll: Boolean = false): Int {
-        val parsed = parsePerformancesJson(jsonString) ?: return -1
-        return importPerformances(parsed, replaceAll)
+        val payload = parseBackupJson(jsonString) ?: return -1
+        val importedCount = importPerformances(payload.performances, replaceAll)
+        if (importedCount > 0 && payload.favoriteRhythms != null) {
+            val updatedFavorites = mergeFavoriteRhythms(
+                existing = getFavoriteRhythms(),
+                imported = payload.favoriteRhythms,
+                replaceAll = replaceAll
+            )
+            saveFavoriteRhythms(updatedFavorites)
+        }
+        return importedCount
     }
 
     private fun saveAll(list: List<SavedPerformance>) {

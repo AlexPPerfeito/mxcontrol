@@ -670,7 +670,8 @@ fun PerformanceScreen(
                     ViewMode.SETLIST -> {
                         SetlistScreen(
                             modifier = Modifier.fillMaxSize(),
-                            viewModel = viewModel
+                            viewModel = viewModel,
+                            onBackupRestored = { activeRhythmViewModel.reloadFavorites() }
                         )
                     }
                     ViewMode.MIDI_CC -> {

@@ -88,6 +88,7 @@ import com.yamahamx.editor.ui.viewmodel.PerformanceViewModel
 @Composable
 fun SetlistScreen(
     viewModel: PerformanceViewModel,
+    onBackupRestored: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -386,6 +387,7 @@ fun SetlistScreen(
                 val importedCount = viewModel.importSetlistJson(jsonStr, replaceAll)
                 showImportExportDialog = false
                 if (importedCount > 0) {
+                    onBackupRestored()
                     val total = viewModel.savedPerformances.value.size
                     if (replaceAll) {
                         Toast.makeText(
