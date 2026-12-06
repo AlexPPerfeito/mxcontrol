@@ -162,6 +162,7 @@ fun RhythmScreen(
 
                     BpmControlCard(
                         bpm = state.bpm,
+                        tapCount = state.tapCount,
                         onBpmChange = { viewModel.setBpm(it) },
                         onIncrease = { viewModel.increaseBpm(1) },
                         onDecrease = { viewModel.decreaseBpm(1) },
@@ -239,6 +240,7 @@ fun RhythmScreen(
                     Box(modifier = Modifier.weight(1.12f)) {
                         BpmControlCard(
                             bpm = state.bpm,
+                            tapCount = state.tapCount,
                             onBpmChange = { viewModel.setBpm(it) },
                             onIncrease = { viewModel.increaseBpm(1) },
                             onDecrease = { viewModel.decreaseBpm(1) },
@@ -652,6 +654,7 @@ private fun TransportControlCard(
 @Composable
 private fun BpmControlCard(
     bpm: Int,
+    tapCount: Int = 0,
     onBpmChange: (Int) -> Unit,
     onIncrease: () -> Unit,
     onDecrease: () -> Unit,
@@ -763,6 +766,7 @@ private fun BpmControlCard(
 
                 Spacer(modifier = Modifier.width(12.dp))
 
+                val tapLabel = if (tapCount in 1..3) "TAP $tapCount/4" else "TAP"
                 Button(
                     onClick = onTapTempo,
                     colors = ButtonDefaults.buttonColors(
@@ -774,7 +778,7 @@ private fun BpmControlCard(
                     modifier = Modifier.height(28.dp)
                 ) {
                     Text(
-                        text = "TAP",
+                        text = tapLabel,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Black,
                         maxLines = 1,
