@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
@@ -49,12 +50,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.window.Dialog
+import kotlinx.coroutines.delay
 import com.yamahamx.editor.data.model.DrumKit
 import com.yamahamx.editor.data.model.RhythmPattern
 import com.yamahamx.editor.data.model.RhythmTransportState
@@ -86,7 +90,6 @@ fun RhythmScreen(
     var showDrumKitDialog by remember { mutableStateOf(false) }
     var showUnmutePart10Dialog by remember { mutableStateOf(false) }
     var showManualBpmDialog by remember { mutableStateOf(false) }
-    var manualBpmValue by remember { mutableStateOf(TextFieldValue("")) }
     var patternToAddFavorite by remember { mutableStateOf<RhythmPattern?>(null) }
     var patternToRemoveFavorite by remember { mutableStateOf<RhythmPattern?>(null) }
 
@@ -163,11 +166,7 @@ fun RhythmScreen(
                         onIncrease = { viewModel.increaseBpm(1) },
                         onDecrease = { viewModel.decreaseBpm(1) },
                         onTapTempo = { viewModel.onTapTempo() },
-                        onBpmClick = {
-                            val bpmStr = state.bpm.toString()
-                            manualBpmValue = TextFieldValue(bpmStr, selection = TextRange(0, bpmStr.length))
-                            showManualBpmDialog = true
-                        }
+                        onBpmClick = { showManualBpmDialog = true }
                     )
 
                     AutoKeyOnStartCard(
@@ -237,21 +236,17 @@ fun RhythmScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Box(modifier = Modifier.weight(1.05f)) {
+                    Box(modifier = Modifier.weight(1.12f)) {
                         BpmControlCard(
                             bpm = state.bpm,
                             onBpmChange = { viewModel.setBpm(it) },
                             onIncrease = { viewModel.increaseBpm(1) },
                             onDecrease = { viewModel.decreaseBpm(1) },
                             onTapTempo = { viewModel.onTapTempo() },
-                            onBpmClick = {
-                                val bpmStr = state.bpm.toString()
-                                manualBpmValue = TextFieldValue(bpmStr, selection = TextRange(0, bpmStr.length))
-                                showManualBpmDialog = true
-                            }
+                            onBpmClick = { showManualBpmDialog = true }
                         )
                     }
-                    Box(modifier = Modifier.weight(0.95f)) {
+                    Box(modifier = Modifier.weight(0.88f)) {
                         AutoKeyOnStartCard(
                             enabled = state.isAutoKeyOnStart,
                             onToggle = { viewModel.setAutoKeyOnStart(it) }
@@ -445,13 +440,25 @@ fun RhythmScreen(
         )
     }
 
-    // Dialog: Manual BPM Input (Triggered on long click on BPM display)
+    // Dialog: Manual BPM Input
     if (showManualBpmDialog) {
-        val focusRequester = remember { FocusRequester() }
+        var manualBpmValue by remember(showManualBpmDialog) {
+            val bpmStr = state.bpm.toString()
+            mutableStateOf(TextFieldValue(bpmStr, selection = TextRange(0, bpmStr.length)))
+        }
         var isError by remember { mutableStateOf(false) }
+        val focusRequester = remember { FocusRequester() }
 
-        LaunchedEffect(Unit) {
-            focusRequester.requestFocus()
+        val confirmManualBpm: () -> Unit = {
+            val parsed = manualBpmValue.text.trim().toIntOrNull()
+            if (parsed != null) {
+                val novoBpm = parsed.coerceIn(40, 240)
+                viewModel.setBpm(novoBpm)
+                showManualBpmDialog = false
+                isError = false
+            } else {
+                isError = true
+            }
         }
 
         AlertDialog(
@@ -461,13 +468,17 @@ fun RhythmScreen(
             },
             title = {
                 Text(
-                    text = "Ajustar Andamento (BPM)",
+                    text = "Definir BPM Manualmente",
                     fontWeight = FontWeight.Bold,
                     color = YamahaCyan,
                     fontSize = 16.sp
                 )
             },
             text = {
+                LaunchedEffect(Unit) {
+                    delay(100)
+                    runCatching { focusRequester.requestFocus() }
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = "Digite o tempo desejado entre 40 e 240 BPM:",
@@ -477,16 +488,26 @@ fun RhythmScreen(
                     OutlinedTextField(
                         value = manualBpmValue,
                         onValueChange = { newValue ->
-                            if (newValue.text.length <= 3 && newValue.text.all { it.isDigit() }) {
-                                manualBpmValue = newValue
-                                isError = false
-                            }
+                            val digitsOnly = newValue.text.filter { it.isDigit() }.take(3)
+                            val clampedStart = newValue.selection.start.coerceIn(0, digitsOnly.length)
+                            val clampedEnd = newValue.selection.end.coerceIn(0, digitsOnly.length)
+                            manualBpmValue = newValue.copy(
+                                text = digitsOnly,
+                                selection = TextRange(clampedStart, clampedEnd)
+                            )
+                            isError = false
                         },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = { confirmManualBpm() }
+                        ),
                         singleLine = true,
                         isError = isError,
                         supportingText = if (isError) {
-                            { Text("Valor inválido. Digite entre 40 e 240.", color = SynthRed, fontSize = 11.sp) }
+                            { Text("Digite um valor numérico (40 a 240).", color = SynthRed, fontSize = 11.sp) }
                         } else null,
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = YamahaCyan,
@@ -503,16 +524,7 @@ fun RhythmScreen(
             },
             confirmButton = {
                 Button(
-                    onClick = {
-                        val parsed = manualBpmValue.text.toIntOrNull()
-                        if (parsed != null && parsed in 40..240) {
-                            viewModel.setBpm(parsed)
-                            showManualBpmDialog = false
-                            isError = false
-                        } else {
-                            isError = true
-                        }
-                    },
+                    onClick = confirmManualBpm,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = YamahaCyan,
                         contentColor = Color.Black
@@ -637,7 +649,6 @@ private fun TransportControlCard(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun BpmControlCard(
     bpm: Int,
@@ -665,47 +676,51 @@ private fun BpmControlCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                // Container visual clicável para edição manual do BPM
+                // Container visual clicável para edição manual do BPM (Surface sem parâmetro onClick)
                 Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = Color(0xFF1B202D),
-                    border = CardDefaults.outlinedCardBorder().copy(brush = SolidColor(SynthCardBorder)),
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color.Transparent,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .combinedClickable(
-                            onClick = onBpmClick,
-                            onLongClick = onBpmClick
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF1B202D))
+                        .clickable { onBpmClick() }
+                        .border(
+                            1.dp,
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
+                            RoundedCornerShape(8.dp)
                         )
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "$bpm",
-                            fontSize = 19.sp,
+                            text = "$bpm BPM",
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.Black,
                             fontFamily = FontFamily.Monospace,
-                            color = YamahaCyan
+                            color = YamahaCyan,
+                            maxLines = 1,
+                            softWrap = false
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "BPM",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = SynthMutedGray
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = "Editar BPM manualmente",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
 
                 // Botões - e + separados e bem espaçados
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     FilledTonalIconButton(
                         onClick = onDecrease,
-                        modifier = Modifier.size(32.dp),
+                        modifier = Modifier.size(30.dp),
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
                             containerColor = Color(0xFF232936),
                             contentColor = SynthLightText
@@ -716,7 +731,7 @@ private fun BpmControlCard(
 
                     FilledTonalIconButton(
                         onClick = onIncrease,
-                        modifier = Modifier.size(32.dp),
+                        modifier = Modifier.size(30.dp),
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
                             containerColor = Color(0xFF232936),
                             contentColor = SynthLightText
