@@ -520,4 +520,83 @@ class YamahaSysExEncoderTest {
         assertEquals("45 ms", YamahaSysExEncoder.formatCompressorReleaseMs(4))
         assertEquals("+0.0 dB", YamahaSysExEncoder.formatCompressorOutputGainDb(64))
     }
+
+    @Test
+    fun testOrganVoiceDetectionAndInsertionResolutionPreservesRotary() {
+        val organVoice = com.yamahamx.editor.data.model.YamahaVoice(90, "16+8+5&1/3", "ORG", "TnWhl", 63, 0, 81)
+        val pianoVoice = com.yamahamx.editor.data.model.YamahaVoice(1, "ConcertGrand", "AP", "A.Piano", 63, 0, 0)
+        val bellVoice = com.yamahamx.editor.data.model.YamahaVoice(62, "Bell DX", "KB", "FM", 63, 0, 49)
+
+        org.junit.Assert.assertTrue(YamahaSysExEncoder.isOrganVoice(organVoice))
+        org.junit.Assert.assertFalse(YamahaSysExEncoder.isOrganVoice(pianoVoice))
+        org.junit.Assert.assertFalse(YamahaSysExEncoder.isOrganVoice(bellVoice))
+
+        // Part 1 = Piano (Compressor ON), Part 5 (index 4) = Organ (Compressor OFF)
+        val parts = (0..15).map { idx ->
+            when (idx) {
+                0 -> com.yamahamx.editor.data.model.MultiPartState(partIndex = 0, voice = pianoVoice, isCompressorEnabled = true)
+                4 -> com.yamahamx.editor.data.model.MultiPartState(partIndex = 4, voice = organVoice, isCompressorEnabled = false)
+                else -> com.yamahamx.editor.data.model.MultiPartState(partIndex = idx, voice = pianoVoice, isCompressorEnabled = false)
+            }
+        }
+
+        val resolved = YamahaSysExEncoder.resolveInsertionEnabledParts(parts)
+        org.junit.Assert.assertTrue("Must respect MX61 4-part hardware Insertion FX limit", resolved.size <= 4)
+        org.junit.Assert.assertTrue("Compressor part 1 must be enabled", 0 in resolved)
+        org.junit.Assert.assertTrue("Organ part 5 must keep Insertion FX active for Rotary Speaker", 4 in resolved)
+
+        // Turning Compressor OFF on Part 1 must NOT clear Part 5 Organ's bit in 36 00 4C
+        val switchMsg = YamahaSysExEncoder.setPartInsertionEffectSwitch(0, false, parts)
+        val byte4 = switchMsg[11].toInt() and 0x7F // bits 0..6 = Parts 1..7
+        org.junit.Assert.assertEquals("Part 1 bit must be cleared when Compressor turned OFF on non-Organ", 0, byte4 and (1 shl 0))
+        org.junit.Assert.assertTrue("Part 5 (Organ) bit must remain SET for Rotary Speaker", (byte4 and (1 shl 4)) != 0)
+    }
+
+    @Test
+    fun testCommonAndPartArpSwitchAndArpHoldOffSysEx() {
+        // Common Arp Switch OFF: F0 43 10 7F 17 30 00 14 00 F7
+        assertArrayEquals(
+            byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x30, 0x00, 0x14, 0x00, 0xF7.toByte()),
+            YamahaSysExEncoder.setCommonArpSwitch(false)
+        )
+        // Common Arp Hold OFF: F0 43 10 7F 17 30 00 15 01 F7
+        assertArrayEquals(
+            byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x30, 0x00, 0x15, 0x01, 0xF7.toByte()),
+            YamahaSysExEncoder.setCommonArpHold(YamahaSysExEncoder.ARP_HOLD_OFF)
+        )
+        // Part 1 Arp Switch OFF: F0 43 10 7F 17 38 00 00 00 F7
+        assertArrayEquals(
+            byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x38, 0x00, 0x00, 0x00, 0xF7.toByte()),
+            YamahaSysExEncoder.setPartArpSwitch(0, false)
+        )
+        // Part 1 Arp Hold OFF: F0 43 10 7F 17 38 00 07 01 F7
+        assertArrayEquals(
+            byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x38, 0x00, 0x07, 0x01, 0xF7.toByte()),
+            YamahaSysExEncoder.setPartArpHold(0, YamahaSysExEncoder.ARP_HOLD_OFF)
+        )
+
+        val melodicArpOff = YamahaSysExEncoder.createMelodicPartsArpOffMessages()
+        // 2 Common messages + 15 melodic parts * 2 (Switch + Hold) = 32 messages
+        assertEquals(32, melodicArpOff.size)
+        // Must NOT touch Part 10 (index 9 = Drums)
+        org.junit.Assert.assertFalse(
+            "Drum Part 10 must be skipped by createMelodicPartsArpOffMessages",
+            melodicArpOff.any { it.size == 10 && it[5] == 0x38.toByte() && it[6] == 0x09.toByte() }
+        )
+    }
+
+    @Test
+    fun testEditBufferCleanHoldMessagesPreserveModulation() {
+        val msgs = YamahaSysExEncoder.createEditBufferCleanHoldMessages()
+        assertEquals(48, msgs.size) // 16 channels * (CC 64, CC 66, CC 123)
+        for (ch in 0..15) {
+            val status = (0xB0 or ch).toByte()
+            org.junit.Assert.assertTrue(msgs.any { it.contentEquals(byteArrayOf(status, 64, 0)) })
+            org.junit.Assert.assertTrue(msgs.any { it.contentEquals(byteArrayOf(status, 66, 0)) })
+            org.junit.Assert.assertTrue(msgs.any { it.contentEquals(byteArrayOf(status, 123, 0)) })
+        }
+        // Must NOT send CC 121 (Reset All Controllers) or CC 1 (Modulation) which would break Organ Rotary
+        org.junit.Assert.assertFalse(msgs.any { it.size >= 3 && (it[1].toInt() and 0x7F) == 121 })
+        org.junit.Assert.assertFalse(msgs.any { it.size >= 3 && (it[1].toInt() and 0x7F) == 1 })
+    }
 }

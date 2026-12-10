@@ -3,7 +3,9 @@ package com.yamahamx.editor.data.midi
 import com.yamahamx.editor.data.model.MultiCommonState
 import com.yamahamx.editor.data.model.MultiPartState
 import com.yamahamx.editor.data.model.PerformanceState
+import com.yamahamx.editor.data.model.YamahaVoice
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -108,9 +110,8 @@ class YamahaMxSysExStorageTest {
 
         val messages = YamahaMxSysExStorage.buildFullPerformanceEditBufferMessages(state, "Praise St")
 
-        // In Mode A, we send 20 name SysEx messages (10 for 0x30, 10 for 0x36) + standard performance sync (~300-480 msgs).
-        // It must NOT have the old unmapped 650-message burst.
-        assertTrue("Message count should be between 250 and 500, was: ${messages.size}", messages.size in 250..500)
+        // In Mode A, we send 20 name SysEx messages (10 for 0x30, 10 for 0x36) + standard performance sync + Arp/Hold/Sustain cleanup.
+        assertTrue("Message count should be between 250 and 650, was: ${messages.size}", messages.size in 250..650)
 
         // Verify all messages are non-empty
         for (msg in messages) {
@@ -171,5 +172,184 @@ class YamahaMxSysExStorageTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun testOrganRotaryPreservedInEditBufferSync() {
+        val organVoice = YamahaVoice(90, "16+8+5&1/3", "ORG", "TnWhl", 63, 0, 81)
+        val pianoVoice = YamahaVoice(1, "ConcertGrand", "AP", "A.Piano", 63, 0, 0)
+        val parts = (0..15).map { idx ->
+            when (idx) {
+                0 -> MultiPartState(
+                    partIndex = 0,
+                    voice = pianoVoice,
+                    isCompressorEnabled = false,
+                    isModulationEnabled = true
+                )
+                1 -> MultiPartState(
+                    partIndex = 1,
+                    voice = organVoice,
+                    receiveChannel = 0,
+                    isLayerSelected = true,
+                    isCompressorEnabled = false,
+                    isModulationEnabled = true,
+                    modulation = 127 // Rotary FAST
+                )
+                else -> MultiPartState(partIndex = idx, voice = pianoVoice, isCompressorEnabled = false)
+            }
+        }
+        val state = PerformanceState(parts = parts, common = MultiCommonState(performanceName = "Organ Live"))
+        val messages = YamahaMxSysExStorage.buildFullPerformanceEditBufferMessages(state, "Organ Live")
+
+        // 1. Must NEVER write to 0x37 <pp> 0x10 (removed 2-byte Detune that clobbered 0x11 InsSw)
+        assertFalse(
+            "Must NOT transmit SysEx 0x37 <pp> 0x10 (clobbers Dry Level / 0x11 InsSw)",
+            messages.any {
+                it.size >= 9 &&
+                    it[0] == 0xF0.toByte() &&
+                    it[5] == 0x37.toByte() &&
+                    it[7] == 0x10.toByte()
+            }
+        )
+
+        // 2. Must NEVER force InsSw OFF (37 01 11 00 or 37 01 42 00) on the Organ part
+        assertFalse(
+            "Must NOT force Organ Part 2 InsSw (0x11) OFF",
+            messages.any {
+                it.contentEquals(
+                    YamahaSysExEncoder.buildParamChange(0x37, 0x01, 0x11, 0x00)
+                )
+            }
+        )
+        assertFalse(
+            "Must NOT force Organ Part 2 InsSw Alt (0x42) OFF",
+            messages.any {
+                it.contentEquals(
+                    YamahaSysExEncoder.buildParamChange(0x37, 0x01, 0x42, 0x00)
+                )
+            }
+        )
+
+        // 3. Organ Part 2 MUST have InsSw ON (37 01 11 01) WITHOUT overwriting its Voice Insertion Type with Compressor
+        assertTrue(
+            "Organ Part 2 must have InsSw ON (37 01 11 01)",
+            messages.any { it.contentEquals(YamahaSysExEncoder.buildParamChange(0x37, 0x01, 0x11, 0x01)) }
+        )
+        assertFalse(
+            "Must NOT overwrite Organ Voice Insert Eff Type with VCM Compressor when isCompressorEnabled == false",
+            messages.any {
+                it.size >= 10 &&
+                    it[0] == 0xF0.toByte() &&
+                    it[5] == 0x40.toByte() &&
+                    it[6] == 0x03.toByte() &&
+                    it[7] == 0x00.toByte()
+            }
+        )
+
+        // 4. Multi Common Insertion Part Switch (36 00 4C) MUST have Organ Part 2 bit (bit 1 of byte 4) SET
+        val commonInsMsg = messages.lastOrNull {
+            it.size == 13 &&
+                it[0] == 0xF0.toByte() &&
+                it[5] == 0x36.toByte() &&
+                it[6] == 0x00.toByte() &&
+                it[7] == 0x4C.toByte()
+        }
+        assertTrue("Multi Common Insertion Part Switch (36 00 4C) must be present", commonInsMsg != null)
+        val byte4 = commonInsMsg!![11].toInt() and 0x7F
+        assertTrue("Organ Part 2 bit (bit 1) must be SET in 36 00 4C", (byte4 and (1 shl 1)) != 0)
+
+        // 5. Part Receive Modulation Switch (37 01 38 01) MUST be ON for Organ Part 2
+        assertTrue(
+            "Organ Part 2 Receive Modulation Switch (37 01 38 01) must be ON",
+            messages.any { it.contentEquals(YamahaSysExEncoder.setPartModulationReceiveSwitch(1, true)) }
+        )
+
+        // 6. Active Modulation CC 1 = 127 on Ch 0 must be restored and NO CC 121 (Reset All Controllers) sent
+        assertTrue(
+            "Active Organ Modulation CC 1 = 127 must be restored on rxCh 0",
+            messages.any { it.contentEquals(YamahaSysExEncoder.createControlChangeMessage(0, 1, 127)) }
+        )
+        assertFalse(
+            "Edit Buffer sync must NOT send CC 121 (would reset Organ Modulation/Rotary)",
+            messages.any { it.size == 3 && (it[0].toInt() and 0xF0) == 0xB0 && (it[1].toInt() and 0x7F) == 121 }
+        )
+    }
+
+    @Test
+    fun testEditBufferCleanStateBeforeStore_NoStuckArpHoldOrSustainOrRelease() {
+        val bellVoice = YamahaVoice(62, "Bell DX", "KB", "FM", 63, 0, 49)
+        val parts = (0..15).map { idx ->
+            when (idx) {
+                0 -> MultiPartState(partIndex = 0, voice = bellVoice, receiveChannel = 0, release = 64)
+                1 -> MultiPartState(partIndex = 1, voice = bellVoice, receiveChannel = 0, isLayerSelected = true, release = 64)
+                15 -> MultiPartState(partIndex = 15, voice = bellVoice, receiveChannel = 127, release = 64) // Off
+                else -> MultiPartState(partIndex = idx, receiveChannel = idx, release = 64)
+            }
+        }
+        val state = PerformanceState(parts = parts, common = MultiCommonState(performanceName = "Clean Bell"))
+        val messages = YamahaMxSysExStorage.buildFullPerformanceEditBufferMessages(state, "Clean Bell")
+
+        // Find index of the LAST Voice Program Change SysEx (0x37 <pp> 0x03)
+        val lastVoiceChangeIdx = messages.indexOfLast {
+            it.size == 10 &&
+                it[0] == 0xF0.toByte() &&
+                it[5] == 0x37.toByte() &&
+                it[7] == YamahaSysExEncoder.ADDR_LOW_PART_PROGRAM_NUMBER
+        }
+        assertTrue("Voice Change messages must be present", lastVoiceChangeIdx >= 0)
+
+        // 1. Common Arp Switch OFF (30 00 14 00) & Common Arp Hold OFF (30 00 15 01) MUST occur AFTER all Voice Changes
+        val commonArpOffIdx = messages.indexOfLast { it.contentEquals(YamahaSysExEncoder.setCommonArpSwitch(false)) }
+        val commonArpHoldOffIdx = messages.indexOfLast {
+            it.contentEquals(YamahaSysExEncoder.setCommonArpHold(YamahaSysExEncoder.ARP_HOLD_OFF))
+        }
+        assertTrue("Common Arp Switch OFF must be sent AFTER all Voice Changes", commonArpOffIdx > lastVoiceChangeIdx)
+        assertTrue("Common Arp Hold OFF must be sent AFTER all Voice Changes", commonArpHoldOffIdx > lastVoiceChangeIdx)
+
+        // 2. All melodic Parts (0..15 excluding Drum Part 10 = index 9) MUST have Arp Switch OFF & Arp Hold OFF AFTER Voice Changes
+        for (p in 0..15) {
+            if (p == 9) {
+                assertFalse(
+                    "Drum Part 10 must NOT have Arp Switch forced OFF",
+                    messages.any { it.contentEquals(YamahaSysExEncoder.setPartArpSwitch(9, false)) }
+                )
+            } else {
+                val partArpOffIdx = messages.indexOfLast { it.contentEquals(YamahaSysExEncoder.setPartArpSwitch(p, false)) }
+                val partHoldOffIdx = messages.indexOfLast {
+                    it.contentEquals(YamahaSysExEncoder.setPartArpHold(p, YamahaSysExEncoder.ARP_HOLD_OFF))
+                }
+                assertTrue("Part ${p + 1} Arp Switch OFF must appear AFTER Voice Changes", partArpOffIdx > lastVoiceChangeIdx)
+                assertTrue("Part ${p + 1} Arp Hold OFF must appear AFTER Voice Changes", partHoldOffIdx > lastVoiceChangeIdx)
+            }
+        }
+
+        // 3. Clean Sustain (CC 64 = 0), Sostenuto (CC 66 = 0), All Notes Off (CC 123 = 0) & neutral Release (CC 72 = 64) AFTER Voice Changes
+        for (ch in 0..15) {
+            assertTrue(
+                "CC 64 = 0 must be sent on ch $ch after Voice Changes",
+                messages.indexOfLast { it.contentEquals(YamahaSysExEncoder.createControlChangeMessage(ch, 64, 0)) } > lastVoiceChangeIdx
+            )
+            assertTrue(
+                "CC 66 = 0 must be sent on ch $ch after Voice Changes",
+                messages.indexOfLast { it.contentEquals(YamahaSysExEncoder.createControlChangeMessage(ch, 66, 0)) } > lastVoiceChangeIdx
+            )
+            assertTrue(
+                "CC 123 = 0 must be sent on ch $ch after Voice Changes",
+                messages.indexOfLast { it.contentEquals(YamahaSysExEncoder.createControlChangeMessage(ch, 123, 0)) } > lastVoiceChangeIdx
+            )
+            assertTrue(
+                "Neutral CC 72 = 64 must be sent on unedited ch $ch after Voice Changes",
+                messages.indexOfLast { it.contentEquals(YamahaSysExEncoder.createControlChangeMessage(ch, 72, 64)) } > lastVoiceChangeIdx
+            )
+        }
+
+        // 4. AEG Release SysEx = neutral 64 (0x40) written to Edit Buffer for Bell parts
+        assertTrue(messages.any { it.contentEquals(YamahaSysExEncoder.setPartAegRelease(0, 64)) })
+        assertTrue(messages.any { it.contentEquals(YamahaSysExEncoder.setPartAegRelease(1, 64)) })
+
+        // 5. Disabled Part 16 (rxCh = 127) has Receive Sustain OFF, active Bell Parts 1 & 2 have Receive Sustain ON
+        assertTrue(messages.any { it.contentEquals(YamahaSysExEncoder.setPartSustainReceiveSwitch(0, true)) })
+        assertTrue(messages.any { it.contentEquals(YamahaSysExEncoder.setPartSustainReceiveSwitch(1, true)) })
+        assertTrue(messages.any { it.contentEquals(YamahaSysExEncoder.setPartSustainReceiveSwitch(15, false)) })
     }
 }

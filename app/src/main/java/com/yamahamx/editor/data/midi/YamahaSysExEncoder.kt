@@ -1,6 +1,7 @@
 package com.yamahamx.editor.data.midi
 
 import com.yamahamx.editor.data.model.MultiPartState
+import com.yamahamx.editor.data.model.YamahaVoice
 import java.util.Locale
 
 /**
@@ -439,13 +440,98 @@ object YamahaSysExEncoder {
         )
     }
 
+    // Maximum number of Parts that can have Insertion Effects active simultaneously on Yamaha MX49/MX61
+    const val MAX_INSERTION_PARTS = 4
+
     /**
-     * Updates Insertion Part Switch for a single part given the current multi-part state list.
+     * Returns true when [voice] is an Organ / Rotary-dependent voice (preset ORG category, Tonewheel,
+     * or named Organ/Rotary) that relies on its native Voice Insertion Effect (VCM Rotary Speaker)
+     * and Modulation Wheel (CC 1) to control Rotary Speed (Slow/Fast).
+     */
+    fun isOrganVoice(voice: YamahaVoice): Boolean {
+        val cat = voice.category.trim()
+        val subCat = voice.subCategory.trim()
+        val name = voice.name.trim()
+        return cat.equals("ORG", ignoreCase = true) ||
+            subCat.contains("Org", ignoreCase = true) ||
+            subCat.equals("TnWhl", ignoreCase = true) ||
+            name.contains("Organ", ignoreCase = true) ||
+            name.contains("Rotar", ignoreCase = true)
+    }
+
+    /**
+     * Resolves which Parts (up to [MAX_INSERTION_PARTS] = 4, the Yamaha MX49/MX61 hardware DSP limit)
+     * should have their Insertion Effect enabled in Multi Common Insertion Part Switch (`36 00 4C`):
+     *
+     * 1. Parts with Compressor explicitly enabled (`isCompressorEnabled == true`).
+     * 2. Parts with Organ voices (`isOrganVoice(part.voice)`) so VCM Rotary Speaker is ALWAYS preserved.
+     * 3. Active keyboard/layer melodic parts (routed to Ch 1 / Layer) and primary melodic Parts 1..4
+     *    (excluding Drum Part 10 unless Compressor is enabled), matching Yamaha MX factory defaults so
+     *    native Voice Insertion Effects (Rotary Speaker, Amp Sim, Phaser, Wah, User Bank organs) stay active.
+     */
+    fun resolveInsertionEnabledParts(
+        parts: List<MultiPartState>,
+        excludedPartIndices: Set<Int> = emptySet()
+    ): Set<Int> {
+        val selected = LinkedHashSet<Int>()
+
+        // 1. Explicit Compressor parts always get priority
+        for (part in parts) {
+            val idx = part.partIndex.coerceIn(0, 15)
+            if (idx !in excludedPartIndices && part.isCompressorEnabled) {
+                selected.add(idx)
+                if (selected.size >= MAX_INSERTION_PARTS) return selected
+            }
+        }
+
+        // 2. Organ voices ALWAYS preserve their native Insertion Effect (VCM Rotary Speaker)
+        for (part in parts) {
+            val idx = part.partIndex.coerceIn(0, 15)
+            if (idx !in excludedPartIndices && isOrganVoice(part.voice)) {
+                selected.add(idx)
+                if (selected.size >= MAX_INSERTION_PARTS) return selected
+            }
+        }
+
+        // 3. Active keyboard/layer melodic parts (e.g. User Bank organs or EPs routed to Ch 1)
+        for (part in parts) {
+            val idx = part.partIndex.coerceIn(0, 15)
+            if (idx !in excludedPartIndices && idx != 9 && (part.receiveChannel == 0 || part.isLayerSelected)) {
+                selected.add(idx)
+                if (selected.size >= MAX_INSERTION_PARTS) return selected
+            }
+        }
+
+        // 4. Primary melodic parts (Parts 1..4, factory MX default)
+        for (part in parts) {
+            val idx = part.partIndex.coerceIn(0, 15)
+            if (idx !in excludedPartIndices && idx in 0..3) {
+                selected.add(idx)
+                if (selected.size >= MAX_INSERTION_PARTS) return selected
+            }
+        }
+
+        return selected
+    }
+
+    /**
+     * Updates Insertion Part Switch for a single part given the current multi-part state list,
+     * while preserving Insertion Effects on other Compressor parts and Organ/native parts (max 4).
      */
     fun setPartInsertionEffectSwitch(partIndex: Int, enabled: Boolean, currentParts: List<MultiPartState>): ByteArray {
-        val indices = currentParts.indices.filter { idx ->
-            if (idx == partIndex) enabled else currentParts[idx].isCompressorEnabled
-        }.toSet()
+        val clampedPart = partIndex.coerceIn(0, 15)
+        val updatedParts = currentParts.map { part ->
+            if (part.partIndex == clampedPart) part.copy(isCompressorEnabled = enabled) else part
+        }
+        val targetPart = updatedParts.firstOrNull { it.partIndex == clampedPart }
+        // If user explicitly turned Compressor OFF on a non-Organ part, exclude it from the bitmask;
+        // if it is an Organ part, keep its Insertion FX bit ON so its native Rotary Speaker stays active.
+        val excluded = if (!enabled && (targetPart == null || !isOrganVoice(targetPart.voice))) {
+            setOf(clampedPart)
+        } else {
+            emptySet()
+        }
+        val indices = resolveInsertionEnabledParts(updatedParts, excludedPartIndices = excluded)
         return createInsertionPartSwitchMessage(indices)
     }
 
@@ -757,19 +843,57 @@ object YamahaSysExEncoder {
         )
     }
 
+    // Performance Common Arpeggio Addresses (AddrHigh = 0x30, AddrMid = 0x00)
+    const val ADDR_HIGH_PERF_COMMON: Byte = 0x30.toByte()
+    const val ADDR_LOW_PERF_COMMON_ARP_SWITCH: Byte = 0x14.toByte() // 0x00 = Off, 0x01 = On
+    const val ADDR_LOW_PERF_COMMON_ARP_HOLD: Byte = 0x15.toByte()   // 0x00 = sync-off, 0x01 = off, 0x02 = on
+
     // Multi Part Arpeggio Addresses (AddrHigh = 0x38, AddrMid = partIndex)
     const val ADDR_HIGH_MULTI_PART_ARP: Byte = 0x38.toByte()
-    const val ADDR_LOW_PART_ARP_SWITCH: Byte = 0x00.toByte()
+    const val ADDR_LOW_PART_ARP_SWITCH: Byte = 0x00.toByte() // 0x00 = Off, 0x01 = On
+    const val ADDR_LOW_PART_ARP_HOLD: Byte = 0x07.toByte()   // 0x00 = sync-off, 0x01 = off, 0x02 = on
+
+    // Arp Hold data values per Yamaha MX49/MX61 Data List
+    const val ARP_HOLD_SYNC_OFF: Int = 0x00
+    const val ARP_HOLD_OFF: Int = 0x01
+    const val ARP_HOLD_ON: Int = 0x02
 
     // Multi Common Addresses for Keyboard Mode and Split Point
     const val ADDR_LOW_COMMON_KEYBOARD_MODE: Byte = 0x41.toByte()
     const val ADDR_LOW_COMMON_SPLIT_POINT: Byte = 0x42.toByte()
 
     // Multi Part Synthesis Addresses (AddrHigh = 0x37, AddrMid = partIndex)
-    const val ADDR_LOW_PART_DETUNE: Byte = 0x10.toByte()
+    // NOTE: Do NOT write 2-byte Detune to 0x10 — offset 0x10 is Dry Level and offset 0x11 is Part Insertion Switch (InsSw).
+    // Writing 0x08 0x00 at 0x10 overwrites 0x11 with 0x00 and disables Organ Rotary Speaker Insertion FX.
     const val ADDR_LOW_PART_AEG_ATTACK: Byte = 0x23.toByte()
     const val ADDR_LOW_PART_AEG_DECAY: Byte = 0x24.toByte()
     const val ADDR_LOW_PART_AEG_RELEASE: Byte = 0x26.toByte()
+
+    /**
+     * Sets Performance Common Arpeggio Switch (0x30 0x00 0x14 [0=Off, 1=On]).
+     * SysEx: F0 43 10 7F 17 30 00 14 <data> F7
+     */
+    fun setCommonArpSwitch(enabled: Boolean): ByteArray {
+        return buildParamChange(
+            ADDR_HIGH_PERF_COMMON,
+            0x00.toByte(),
+            ADDR_LOW_PERF_COMMON_ARP_SWITCH,
+            if (enabled) 0x01.toByte() else 0x00.toByte()
+        )
+    }
+
+    /**
+     * Sets Performance Common Arpeggio Hold (0x30 0x00 0x15 [0=sync-off, 1=off, 2=on]).
+     * SysEx: F0 43 10 7F 17 30 00 15 <mode> F7
+     */
+    fun setCommonArpHold(mode: Int = ARP_HOLD_OFF): ByteArray {
+        return buildParamChange(
+            ADDR_HIGH_PERF_COMMON,
+            0x00.toByte(),
+            ADDR_LOW_PERF_COMMON_ARP_HOLD,
+            mode.coerceIn(0, 2).toByte()
+        )
+    }
 
     /**
      * Sets the Arpeggio Switch for a Part (0x38 [partIndex] 0x00 [0=Off, 1=On]).
@@ -786,14 +910,54 @@ object YamahaSysExEncoder {
     }
 
     /**
-     * Builds messages to turn OFF the Arpeggio Switch on all melodic parts (Part 1..9 and 11..16, excluding Drum Part 10).
+     * Sets the Arpeggio Hold for a Part (0x38 [partIndex] 0x07 [0=sync-off, 1=off, 2=on]).
+     * SysEx: F0 43 10 7F 17 38 <pp> 07 <mode> F7
+     */
+    fun setPartArpHold(partIndex: Int, mode: Int = ARP_HOLD_OFF): ByteArray {
+        val clampedPart = partIndex.coerceIn(0, 15).toByte()
+        return buildParamChange(
+            ADDR_HIGH_MULTI_PART_ARP,
+            clampedPart,
+            ADDR_LOW_PART_ARP_HOLD,
+            mode.coerceIn(0, 2).toByte()
+        )
+    }
+
+    /**
+     * Builds messages to turn OFF Common Arp Switch/Hold and both Arpeggio Switch and Arp Hold
+     * on all melodic parts (Parts 1..9 and 11..16, excluding Drum Part 10).
+     * Must be transmitted AFTER Voice Change messages so Voice-linked Arp settings cannot re-enable Arp/Hold.
      */
     fun createMelodicPartsArpOffMessages(): List<ByteArray> {
         val list = mutableListOf<ByteArray>()
+        // Common Arp Switch = OFF & Common Arp Hold = OFF
+        list.add(setCommonArpSwitch(false))
+        list.add(setCommonArpHold(ARP_HOLD_OFF))
         for (i in 0..15) {
             if (i != 9) { // skip Part 10 (drums)
                 list.add(setPartArpSwitch(i, false))
+                list.add(setPartArpHold(i, ARP_HOLD_OFF))
             }
+        }
+        return list
+    }
+
+    /**
+     * Builds clean Sustain/Hold/Notes release messages across all 16 MIDI channels for Edit Buffer
+     * preparation before `[STORE]` on the Yamaha MX:
+     * - CC 64 = 0 (Damper / Sustain Pedal OFF)
+     * - CC 66 = 0 (Sostenuto Pedal OFF)
+     * - CC 123 = 0 (All Notes Off)
+     *
+     * Intentionally omits CC 121 (Reset All Controllers) and CC 1 (Modulation) so Organ Rotary Speaker
+     * modulation state is preserved without interference.
+     */
+    fun createEditBufferCleanHoldMessages(): List<ByteArray> {
+        val list = mutableListOf<ByteArray>()
+        for (ch in 0..15) {
+            list.add(createControlChangeMessage(ch, 64, 0))  // Sustain Pedal OFF
+            list.add(createControlChangeMessage(ch, 66, 0))  // Sostenuto Pedal OFF
+            list.add(createControlChangeMessage(ch, 123, 0)) // All Notes Off
         }
         return list
     }
@@ -821,20 +985,6 @@ object YamahaSysExEncoder {
             0x00.toByte(),
             ADDR_LOW_COMMON_SPLIT_POINT,
             note.coerceIn(1, 127).toByte()
-        )
-    }
-
-    /**
-     * Sets Part Detune (2 bytes: default 0x08 0x00 = centered 0.0 Hz).
-     * SysEx: F0 43 10 7F 17 37 <pp> 10 <msb> <lsb> F7
-     */
-    fun setPartDetune(partIndex: Int, msb: Int = 0x08, lsb: Int = 0x00): ByteArray {
-        val clampedPart = partIndex.coerceIn(0, 15).toByte()
-        return buildMultiByteParamChange(
-            ADDR_HIGH_MULTI_PART,
-            clampedPart,
-            ADDR_LOW_PART_DETUNE,
-            byteArrayOf(msb.toByte(), lsb.toByte())
         )
     }
 

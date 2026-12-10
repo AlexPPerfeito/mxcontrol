@@ -154,6 +154,7 @@ object YamahaMxSysExStorage {
      */
     fun buildStandardPerformanceSyncMessages(state: PerformanceState): List<ByteArray> {
         val batchMessages = mutableListOf<ByteArray>()
+        val enabledInsertParts = YamahaSysExEncoder.resolveInsertionEnabledParts(state.parts)
 
         // 1. Part 1-2 Link status, Keyboard Mode & Split Point
         batchMessages.add(YamahaSysExEncoder.setPart12Link(state.common.part12Link))
@@ -164,9 +165,6 @@ object YamahaMxSysExStorage {
         batchMessages.add(YamahaSysExEncoder.setKeyboardMode(kbMode))
         val splitNote = (p1?.noteLimitHigh ?: 60).coerceIn(1, 127)
         batchMessages.add(YamahaSysExEncoder.setSplitPoint(splitNote))
-
-        // 1b. Arpeggio Switch = OFF on melodic parts (Parts 1..9 and 11..16) to prevent residual arpeggios
-        batchMessages.addAll(YamahaSysExEncoder.createMelodicPartsArpOffMessages())
 
         // 2. Master 5-Band EQ Gains
         state.common.masterEqGains.forEachIndexed { bandIdx, gain ->
@@ -183,7 +181,13 @@ object YamahaMxSysExStorage {
             val rxCh = if (pIdx == 0 && (part.receiveChannel == 127 || part.receiveChannel !in 0..15)) 0 else part.receiveChannel
             batchMessages.add(YamahaSysExEncoder.setPartReceiveChannel(pIdx, rxCh))
 
-            // Voice Change sequence (SysEx Bank MSB, LSB, Program Change + MIDI CC 0, 32, PC)
+            // Ensure active receive channel is silent before Voice Change when routed away from its natural channel
+            if (rxCh in 0..15 && rxCh != pIdx) {
+                batchMessages.add(YamahaSysExEncoder.createControlChangeMessage(rxCh, 64, 0))
+                batchMessages.add(YamahaSysExEncoder.createControlChangeMessage(rxCh, 123, 0))
+            }
+
+            // Voice Change sequence (CC 64=0, CC 123=0 + SysEx Bank MSB, LSB, Program Change + MIDI CC 0, 32, PC)
             val voiceChangeMsgs = YamahaSysExEncoder.createVoiceChangeMessages(
                 partIndex = pIdx,
                 msb = part.voice.msb,
@@ -203,8 +207,11 @@ object YamahaMxSysExStorage {
                 batchMessages.add(YamahaSysExEncoder.createControlChangeMessage(rxCh, 7, effectiveVol))
             }
 
-            // Receive Sustain (CC 64) = ON on every Part
-            batchMessages.add(YamahaSysExEncoder.setPartSustainReceiveSwitch(pIdx, true))
+            // Receive Sustain (CC 64): ON for active parts, OFF for disabled (rxCh Off) parts
+            batchMessages.add(YamahaSysExEncoder.setPartSustainReceiveSwitch(pIdx, rxCh in 0..15))
+
+            // Receive Modulation Wheel (CC 1) Switch: explicitly preserve in Edit Buffer for Organ Rotary Speaker
+            batchMessages.add(YamahaSysExEncoder.setPartModulationReceiveSwitch(pIdx, part.isModulationEnabled))
 
             // Pan
             batchMessages.add(YamahaSysExEncoder.setPartPan(pIdx, part.pan))
@@ -217,15 +224,14 @@ object YamahaMxSysExStorage {
             batchMessages.add(YamahaSysExEncoder.setPartReverbSend(pIdx, part.reverbSend))
             batchMessages.add(YamahaSysExEncoder.setPartChorusSend(pIdx, part.chorusSend))
 
-            // Note Shift / Transpose & Detune
+            // Note Shift / Transpose (never write 2-byte Detune at 0x10 which overwrites 0x11 InsSw)
             batchMessages.add(YamahaSysExEncoder.setPartNoteShift(pIdx, part.noteShift))
-            batchMessages.add(YamahaSysExEncoder.setPartDetune(pIdx))
 
             // Filter Cutoff & Resonance
             batchMessages.add(YamahaSysExEncoder.setPartCutoff(pIdx, part.cutoff))
             batchMessages.add(YamahaSysExEncoder.setPartResonance(pIdx, part.resonance))
 
-            // Envelope (AEG): Attack, Decay, Release (via Part SysEx into Edit Buffer)
+            // Envelope (AEG): Attack, Decay, Release (via Part SysEx into Edit Buffer — ensures clean neutral 64 unless edited)
             batchMessages.add(YamahaSysExEncoder.setPartAegAttack(pIdx, part.attack))
             batchMessages.add(YamahaSysExEncoder.setPartAegDecay(pIdx, part.decay))
             batchMessages.add(YamahaSysExEncoder.setPartAegRelease(pIdx, part.release))
@@ -237,11 +243,14 @@ object YamahaMxSysExStorage {
                 batchMessages.add(YamahaSysExEncoder.createControlChangeMessage(rxCh, 72, part.release))
             }
 
-            // Expression Pedal (CC 11) Isolation
-            val rcvExpr = rxCh == 0 && (part.isLayerSelected || pIdx == 1)
+            // Expression Pedal (CC 11) Isolation: OFF for Part 1 & fixed Organs; ON for intentional Layer parts
+            val rcvExpr = pIdx != 0 &&
+                !YamahaSysExEncoder.isOrganVoice(part.voice) &&
+                (part.isLayerSelected || (pIdx == 1 && (state.common.part12Link || rxCh == 0)))
             batchMessages.add(YamahaSysExEncoder.setPartExpressionReceiveSwitch(pIdx, rcvExpr))
 
-            // Insertion Effect / Compressor Parameters & Type
+            // Insertion Effect / Compressor Parameters & Type:
+            // Preserve native Voice Insertion Effects (e.g. Organ VCM Rotary Speaker) — NEVER force InsSw OFF!
             if (part.isCompressorEnabled) {
                 batchMessages.addAll(YamahaSysExEncoder.createSetPartCompressorTypeMessages(pIdx, isVcm = true))
                 batchMessages.addAll(YamahaSysExEncoder.setPartInsertionSwitch(pIdx, true))
@@ -250,14 +259,38 @@ object YamahaMxSysExStorage {
                 batchMessages.addAll(YamahaSysExEncoder.setPartCompressorRatioAll(pIdx, part.compressorRatio))
                 batchMessages.addAll(YamahaSysExEncoder.setPartCompressorAttackAll(pIdx, part.compressorAttack))
                 batchMessages.addAll(YamahaSysExEncoder.setPartCompressorReleaseAll(pIdx, part.compressorRelease))
-            } else {
-                batchMessages.addAll(YamahaSysExEncoder.setPartInsertionSwitch(pIdx, false))
+            } else if (pIdx in enabledInsertParts) {
+                // Enable Part InsSw WITHOUT changing the Voice's native Insertion Effect Type (keeps Rotary Speaker intact)
+                batchMessages.addAll(YamahaSysExEncoder.setPartInsertionSwitch(pIdx, true))
             }
         }
 
-        // 4. Multi Common Insertion Part Switch (bitmask for Parts 1..16)
-        val enabledInsertParts = state.parts.filter { it.isCompressorEnabled }.map { it.partIndex }.toSet()
+        // 4. Multi Common Insertion Part Switch (bitmask for Parts 1..16, max 4 parts — preserves Organ Rotary & Compressor)
         batchMessages.add(YamahaSysExEncoder.createInsertionPartSwitchMessage(enabledInsertParts))
+
+        // 5. AFTER all Voice Changes: turn OFF Common Arp Switch/Hold and melodic Parts Arp Switch/Hold
+        //    so Voice-linked Arp settings ("Param with Voice") cannot leave Arp or Arp Hold ON in the Edit Buffer.
+        batchMessages.addAll(YamahaSysExEncoder.createMelodicPartsArpOffMessages())
+
+        // 6. Clean Sustain / Sostenuto / All Notes Off + neutral Release CC 72 on unedited channels (without CC 121)
+        batchMessages.addAll(YamahaSysExEncoder.createEditBufferCleanHoldMessages())
+        val channelsWithCustomRelease = state.parts
+            .filter { it.release != 64 && it.receiveChannel in 0..15 }
+            .map { it.receiveChannel }
+            .toSet()
+        for (ch in 0..15) {
+            if (ch !in channelsWithCustomRelease) {
+                batchMessages.add(YamahaSysExEncoder.createControlChangeMessage(ch, 72, 64))
+            }
+        }
+
+        // 7. Restore active Modulation (CC 1 / Rotary Speed) for enabled parts with non-zero modulation
+        state.parts.forEach { part ->
+            val rxCh = if (part.partIndex == 0 && (part.receiveChannel == 127 || part.receiveChannel !in 0..15)) 0 else part.receiveChannel
+            if (part.isModulationEnabled && part.modulation > 0 && rxCh in 0..15) {
+                batchMessages.add(YamahaSysExEncoder.createControlChangeMessage(rxCh, 1, part.modulation))
+            }
+        }
 
         return batchMessages
     }
