@@ -321,6 +321,11 @@ object YamahaSysExEncoder {
         )
     }
 
+    // Controlled maximum Reverb & Chorus sends for Ch 1 Layer parts when not manually adjusted by the user
+    // Prevents excessive delay/reverb tail ringing and summing distortion across 4 stacked layers (e.g. J-Pop Bell)
+    const val MAX_DEFAULT_LAYER_REVERB_SEND: Int = 24
+    const val MAX_DEFAULT_LAYER_CHORUS_SEND: Int = 16
+
     fun setPartVolume(partIndex: Int, volume: Int): ByteArray {
         val clampedPart = partIndex.coerceIn(0, 15).toByte()
         val clampedData = volume.coerceIn(0, 127).toByte()
@@ -328,30 +333,98 @@ object YamahaSysExEncoder {
     }
 
     /**
-     * Native Yamaha MX Part Volume SysEx message:
-     * `F0 43 10 7F 17 37 <partByte> 00 00 <volumeByte> F7`
+     * Builds the clean, strictly isolated volume dispatch sequence for a Multi Part:
+     * 1. Official Yamaha MX49/MX61 Multi Part Volume SysEx (`F0 43 10 7F 17 37 <pp> 0E <vol> F7`).
+     * 2. Standard MIDI `CC 07 (Main Volume)` ONLY when [exclusiveCcChannel] is non-null (0..15),
+     *    meaning no other Part shares that MIDI channel.
      *
-     * Part addressing is strictly base-0 (`partByte = partIndex`):
-     * Part 1 = 0x00, Part 2 = 0x01, Part 3 = 0x02, Part 4 = 0x03 ... Part 16 = 0x0F.
-     * Out-of-range indices return an empty array instead of being clamped onto another Part.
+     * Never writes to `37 <pp> 00..01` (which would overwrite Part Mode / Bank Select MSB),
+     * and never touches Arp Switch, Arp Hold, Reverb Send (`37 <pp> 12`), or Chorus Send (`37 <pp> 13`).
      */
+    fun createPartVolumeMessages(
+        partIndex: Int,
+        volume: Int,
+        exclusiveCcChannel: Int? = null
+    ): List<ByteArray> {
+        if (partIndex !in 0..15) return emptyList()
+        val clampedVol = volume.coerceIn(0, 127)
+        val msgs = mutableListOf<ByteArray>()
+        msgs.add(setPartVolume(partIndex, clampedVol))
+        if (exclusiveCcChannel != null && exclusiveCcChannel in 0..15) {
+            msgs.add(createControlChangeMessage(exclusiveCcChannel, 7, clampedVol))
+        }
+        return msgs
+    }
+
+    /**
+     * Deprecated legacy alias. Previously emitted `37 <pp> 00 00 <vol>`, which auto-incremented
+     * over `37 <pp> 00` (Part Mode) and `37 <pp> 01` (Bank Select MSB), corrupting the Part's Voice
+     * header and causing glitches/ringing on fader moves. Now delegates safely to official
+     * Multi Part Volume (`37 <pp> 0E <vol>`).
+     */
+    @Deprecated(
+        message = "Use setPartVolume(partIndex, volume) or createPartVolumeMessages(...) instead",
+        replaceWith = ReplaceWith("setPartVolume(partIndex, volume)")
+    )
     fun setPartVolumeNative(partIndex: Int, volume: Int): ByteArray {
         if (partIndex !in 0..15) return ByteArray(0)
-        val partByte = partIndex.toByte()
-        val volumeByte = volume.coerceIn(0, 127).toByte()
-        return byteArrayOf(
-            SYSEX_START,
-            YAMAHA_ID,
-            DEVICE_NUMBER,
-            MODEL_ID_1,
-            MODEL_ID_2,
-            ADDR_HIGH_MULTI_PART,
-            partByte,
-            0x00.toByte(),
-            0x00.toByte(),
-            volumeByte,
-            SYSEX_END
-        )
+        return setPartVolume(partIndex, volume)
+    }
+
+    /**
+     * Returns true when [part] is actively layered on Keyboard Channel 1 (`receiveChannel == 0`)
+     * alongside at least one other active Part (or explicitly flagged `isLayerSelected`).
+     */
+    fun isPartInCh1Layer(
+        part: MultiPartState,
+        allParts: List<MultiPartState>
+    ): Boolean {
+        val pIdx = part.partIndex.coerceIn(0, 15)
+        val rxCh = if (pIdx == 0 && (part.receiveChannel == 127 || part.receiveChannel !in 0..15)) 0 else part.receiveChannel
+        if (rxCh != 0) return false
+        if (part.isLayerSelected) return true
+        val ch1Count = allParts.count { other ->
+            val otherIdx = other.partIndex.coerceIn(0, 15)
+            val otherRx = if (otherIdx == 0 && (other.receiveChannel == 127 || other.receiveChannel !in 0..15)) 0 else other.receiveChannel
+            otherRx == 0
+        }
+        return ch1Count > 1
+    }
+
+    /**
+     * Resolves the Reverb Send (`37 <pp> 12`) to transmit for [part]:
+     * - If [part] is in a Ch 1 Layer and the user has NOT manually edited its Reverb Send,
+     *   clamps to [MAX_DEFAULT_LAYER_REVERB_SEND] (24) to prevent long ringing tails and bus saturation.
+     * - Otherwise preserves the exact user value (0..127).
+     */
+    fun resolveEffectiveReverbSend(
+        part: MultiPartState,
+        allParts: List<MultiPartState>
+    ): Int {
+        val raw = part.reverbSend.coerceIn(0, 127)
+        return if (isPartInCh1Layer(part, allParts) && !part.hasCustomReverbSend) {
+            raw.coerceAtMost(MAX_DEFAULT_LAYER_REVERB_SEND)
+        } else {
+            raw
+        }
+    }
+
+    /**
+     * Resolves the Chorus Send (`37 <pp> 13`) to transmit for [part]:
+     * - If [part] is in a Ch 1 Layer and the user has NOT manually edited its Chorus Send,
+     *   clamps to [MAX_DEFAULT_LAYER_CHORUS_SEND] (16) to prevent delay/chorus buildup and distortion.
+     * - Otherwise preserves the exact user value (0..127).
+     */
+    fun resolveEffectiveChorusSend(
+        part: MultiPartState,
+        allParts: List<MultiPartState>
+    ): Int {
+        val raw = part.chorusSend.coerceIn(0, 127)
+        return if (isPartInCh1Layer(part, allParts) && !part.hasCustomChorusSend) {
+            raw.coerceAtMost(MAX_DEFAULT_LAYER_CHORUS_SEND)
+        } else {
+            raw
+        }
     }
 
     fun setPartPan(partIndex: Int, pan: Int): ByteArray {
@@ -893,15 +966,10 @@ object YamahaSysExEncoder {
     }
 
     /**
-     * Sets the Volume on Part 10 (MIDI Channel 10 = index 9) using both SysEx and CC 7.
+     * Sets the Volume on Part 10 (MIDI Channel 10 = index 9) using official Multi Part SysEx (0x0E) and CC 7.
      */
     fun createPart10VolumeMessages(volume: Int): List<ByteArray> {
-        val clampedVol = volume.coerceIn(0, 127)
-        return listOf(
-            setPartVolume(9, clampedVol),
-            setPartVolumeNative(9, clampedVol),
-            createControlChangeMessage(9, 7, clampedVol)
-        )
+        return createPartVolumeMessages(partIndex = 9, volume = volume, exclusiveCcChannel = 9)
     }
 
     // Performance Common Arpeggio Addresses (AddrHigh = 0x30, AddrMid = 0x00)
@@ -1484,13 +1552,43 @@ object YamahaSysExEncoder {
     }
 
     /**
+     * Builds the complete `[STORE]`-persistent Multi Part (`37 <pp> xx`) knob & Receive Switch block
+     * for [part] according to the official Yamaha MX49/MX61 Data List (Pages 60–62, 62-byte block `00..3D`):
+     * - `37 <pp> 1F`: Receive Switch 1 (`PB, AT, PC, Bank, CC`)
+     * - `37 <pp> 20`: Receive Switch 2 (`FC2, FC1, MW, Sustain/Sostenuto, Pan, Vol/Exp`)
+     * - `37 <pp> 21`: Receive Switch 3 (`ASW2, ASW1, AKN2, AKN1, RB, BC, FS`) — strict per-part AKN1/AKN2 isolation
+     * - `37 <pp> 3C`: Multi Part Assignable Knob 1 Value (`-64..+63`, neutral `0x40 = 0`)
+     * - `37 <pp> 3D`: Multi Part Assignable Knob 2 Value (`-64..+63`, neutral `0x40 = 0`)
+     *
+     * Note on Yamaha MX49/MX61 hardware architecture:
+     * The `Multi Part` (`37 <pp> xx`) block contains Receive Switches (`1F/20/21`) and initial knob offset
+     * values (`3C/3D`), all of which are permanently saved when pressing `[STORE]` in Performance mode.
+     * `3C`/`3D` are bipolar offset values (`0x40 = 0`, neutral center) — NOT modulation depth — so keeping
+     * them at `0x40` ensures the target Part starts cleanly at its stored Mixer Volume (`37 <pp> 0E`) without
+     * clipping, while untargeted parts are hardware-isolated via `37 <pp> 21` (`AKN1/AKN2 = OFF`).
+     * Controller Set `Source/Destination/Depth` (`40 06 xx`) resides in Normal Voice Common (Page 63).
+     */
+    fun createPartMultiPartAssignMessages(
+        part: MultiPartState,
+        allParts: List<MultiPartState>,
+        common: MultiCommonState
+    ): List<ByteArray> {
+        val pIdx = part.partIndex.coerceIn(0, 15)
+        return buildList {
+            addAll(createPartReceiveSwitchMessages(part, allParts, common))
+            add(setPartAssignKnob1Value(pIdx, 64))
+            add(setPartAssignKnob2Value(pIdx, 64))
+        }
+    }
+
+    /**
      * Builds the complete Assign 1 & 2 routing update sequence for live changes or post-Voice-Change sync:
      * 1. Enforces System CC 16/17 (`00 00 2C/2D`) and resets Multi Common Assign 1/2 offsets (`36 00 2C/2D`).
      * 2. Clears Controller Set 4/5 on any previously targeted Part that is no longer targeted.
-     * 3. Updates official Receive Switches (`37 pp 20` & `37 pp 21`) and neutral Assign Knob values (`37 pp 3C/3D`)
-     *    across all 16 parts to enforce strict per-part isolation on shared MIDI channels.
+     * 3. Updates `[STORE]`-persistent Multi Part Receive Switches (`37 pp 1F/20/21`) and neutral Assign Knob
+     *    offsets (`37 pp 3C/3D`) across all 16 parts to enforce strict per-part isolation on shared MIDI channels.
      * 4. Configures Controller Set 4 (Assign 1 -> Volume) and/or Controller Set 5 (Assign 2 -> Volume)
-     *    on the newly targeted Part(s) in the Mixing Voice Edit Buffer.
+     *    on the newly targeted Part(s) in the Mixing Voice Edit Buffer (`0D 00 00 <pp>` + `40 06 xx`).
      */
     fun createAssignKnobsRoutingMessages(
         parts: List<MultiPartState>,
@@ -1515,10 +1613,7 @@ object YamahaSysExEncoder {
         }
 
         for (part in parts) {
-            val pIdx = part.partIndex.coerceIn(0, 15)
-            msgs.addAll(createPartReceiveSwitchMessages(part, parts, common))
-            msgs.add(setPartAssignKnob1Value(pIdx, 64))
-            msgs.add(setPartAssignKnob2Value(pIdx, 64))
+            msgs.addAll(createPartMultiPartAssignMessages(part, parts, common))
         }
 
         if (target1 != null) {

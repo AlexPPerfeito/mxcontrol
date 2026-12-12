@@ -76,6 +76,8 @@ data class SavedPart(
     val pan: Int = 64,
     val reverbSend: Int = 12,
     val chorusSend: Int = 0,
+    val hasCustomReverbSend: Boolean = false,
+    val hasCustomChorusSend: Boolean = false,
     val noteShift: Int = 64,
     val noteLimitLow: Int = 0,
     val noteLimitHigh: Int = 127,
@@ -106,6 +108,8 @@ data class SavedPart(
             pan = pan,
             reverbSend = reverbSend,
             chorusSend = chorusSend,
+            hasCustomReverbSend = hasCustomReverbSend,
+            hasCustomChorusSend = hasCustomChorusSend,
             noteShift = noteShift,
             noteLimitLow = noteLimitLow,
             noteLimitHigh = noteLimitHigh,
@@ -137,6 +141,8 @@ data class SavedPart(
             put("pan", pan)
             put("reverbSend", reverbSend)
             put("chorusSend", chorusSend)
+            put("hasCustomReverbSend", hasCustomReverbSend)
+            put("hasCustomChorusSend", hasCustomChorusSend)
             put("noteShift", noteShift)
             put("noteLimitLow", noteLimitLow)
             put("noteLimitHigh", noteLimitHigh)
@@ -170,6 +176,8 @@ data class SavedPart(
                 pan = state.pan,
                 reverbSend = state.reverbSend,
                 chorusSend = state.chorusSend,
+                hasCustomReverbSend = state.hasCustomReverbSend,
+                hasCustomChorusSend = state.hasCustomChorusSend,
                 noteShift = state.noteShift,
                 noteLimitLow = state.noteLimitLow,
                 noteLimitHigh = state.noteLimitHigh,
@@ -208,6 +216,8 @@ data class SavedPart(
                 pan = json.optInt("pan", 64),
                 reverbSend = json.optInt("reverbSend", 12),
                 chorusSend = json.optInt("chorusSend", 0),
+                hasCustomReverbSend = json.optBoolean("hasCustomReverbSend", false),
+                hasCustomChorusSend = json.optBoolean("hasCustomChorusSend", false),
                 noteShift = json.optInt("noteShift", 64),
                 noteLimitLow = json.optInt("noteLimitLow", 0),
                 noteLimitHigh = json.optInt("noteLimitHigh", 127),

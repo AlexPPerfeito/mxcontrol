@@ -442,4 +442,5 @@
     <string name="dialog_assign_knobs_hint">On the MX61 panel, select [KNOB FUNCTION] LED 3 (Tone 3) to use Assign 1 &amp; Assign 2. Receive AKN1/AKN2 switches isolate only the target Part even in Ch 1 Layer, persisted in JSON and sent on Sync / [STORE].</string>
     <string name="btn_assign_knobs_reset">Default</string>
     <string name="save_keyboard_assign_summary_label">Assign 1 &amp; 2 Knobs:</string>
+    <string name="save_keyboard_assign_voice_store_hint">MX61 hardware note: Performance [STORE] saves AKN1/AKN2 isolation (37 pp 21). If the target part uses a Preset Voice and you want Assign 1/2 → Volume standalone without the app, store that edited Voice once to a User Voice slot ([EDIT] → 02:Part → [STORE]) before Performance [STORE].</string>
 </resources>

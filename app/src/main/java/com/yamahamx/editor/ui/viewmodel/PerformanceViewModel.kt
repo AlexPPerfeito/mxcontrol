@@ -240,6 +240,30 @@ class PerformanceViewModel(
         }
 
         /**
+         * Builds the exact ordered MIDI/SysEx messages transmitted when moving a Part's volume fader:
+         * - Official Multi Part Volume SysEx (`37 <pp> 0E <vol>`).
+         * - Standard MIDI `CC 07` ONLY when [targetChannel] is exclusively owned by [partIndex].
+         *
+         * Strictly omits `37 <pp> 00` (which corrupted Bank MSB), Arp Switch/Hold, and Reverb/Chorus sends.
+         */
+        internal fun buildPartVolumeDispatchMessages(
+            partIndex: Int,
+            targetChannel: Int,
+            effectiveVol: Int,
+            parts: List<MultiPartState>
+        ): List<Pair<String, ByteArray>> {
+            if (partIndex !in 0..15) return emptyList()
+            val clampedVol = effectiveVol.coerceIn(0, 127)
+            val messages = mutableListOf<Pair<String, ByteArray>>()
+            messages.add("PART_${partIndex}_VOL" to YamahaSysExEncoder.setPartVolume(partIndex, clampedVol))
+            val ccChannel = resolveExclusiveVolumeCcChannel(partIndex, targetChannel, parts)
+            if (ccChannel != null) {
+                messages.add("PART_${partIndex}_CC7" to YamahaSysExEncoder.createControlChangeMessage(ccChannel, 7, clampedVol))
+            }
+            return messages
+        }
+
+        /**
          * Resolves the distinct MIDI channels (0..15) of all Parts currently active/selected for playing from the
          * main keyboard (Channel 1 = 0): parts routed to Ch 1, parts in the active Layer group, and the focused Part.
          */
@@ -488,14 +512,11 @@ class PerformanceViewModel(
 
     /**
      * Dispatches volume changes for any part (Parts 1..16, index 0..15) to the Yamaha MX hardware:
-     * - Sends standard Yamaha Part Volume SysEx (`0x37 <part> 0x0E <vol>`) AND native Yamaha MX Part Volume
-     *   SysEx (`F0 43 10 7F 17 37 <partByte> 00 00 <volumeByte> F7`), both addressed strictly by base-0 [partIndex].
-     * - Sends `CC 7 (Volume)` on the part's receive channel ONLY when no other Part shares that channel
-     *   (CC 7 is channel-wide: on a shared channel it would also change the volume of the other Part,
-     *   e.g. the Part 3 fader changing Part 2).
-     * - Never touches the part's internal audio output switch: muting / zero volume is handled exclusively
-     *   via `CC 7 = 0` and the volume SysEx, so release envelopes and long sustains (organs, strings, pads)
-     *   are never aborted.
+     * - Sends ONLY the official Yamaha MX Multi Part Volume SysEx (`37 <pp> 0E <vol>`), strictly addressed by base-0 [partIndex].
+     * - Sends `CC 7 (Volume)` on the part's receive channel ONLY when no other Part shares that channel.
+     * - Never writes to `37 <pp> 00` (legacy `setPartVolumeNative` clobbered Part Mode / Bank Select MSB),
+     *   never re-enables Arp Switch/Hold, and never alters Reverb Send (`37 <pp> 12`) or Chorus Send (`37 <pp> 13`).
+     * - Never touches the part's internal audio output switch, so release envelopes and sustains decay naturally.
      */
     internal fun dispatchPartVolumeToHardware(
         partIndex: Int,
@@ -503,21 +524,12 @@ class PerformanceViewModel(
         effectiveVol: Int,
         isFromBluetooth: Boolean = false
     ) {
-        if (partIndex !in 0..15) return
-        val clampedVol = effectiveVol.coerceIn(0, 127)
-        val parts = _uiState.value.parts
-
-        val messages = mutableListOf<Pair<String, ByteArray>>()
-
-        // 1. Yamaha MX Part Volume SysEx (standard 0x0E and native 0x00 0x00), base-0 part addressing
-        messages.add("PART_${partIndex}_VOL" to YamahaSysExEncoder.setPartVolume(partIndex, clampedVol))
-        messages.add("PART_${partIndex}_VOL_NATIVE" to YamahaSysExEncoder.setPartVolumeNative(partIndex, clampedVol))
-
-        // 2. CC 7 only on a channel exclusively owned by this Part
-        val ccChannel = resolveExclusiveVolumeCcChannel(partIndex, targetChannel, parts)
-        if (ccChannel != null) {
-            messages.add("PART_${partIndex}_CC7" to YamahaSysExEncoder.createControlChangeMessage(ccChannel, 7, clampedVol))
-        }
+        val messages = buildPartVolumeDispatchMessages(
+            partIndex = partIndex,
+            targetChannel = targetChannel,
+            effectiveVol = effectiveVol,
+            parts = _uiState.value.parts
+        )
 
         for ((key, bytes) in messages) {
             if (bytes.isEmpty()) continue
@@ -550,9 +562,7 @@ class PerformanceViewModel(
         val shouldSilencePart2 = part2.volume == 0 || part2.isMuted || (state.anySoloActive && !part2.isSolo)
         if (shouldSilencePart2) {
             val sysexZeroPart2 = YamahaSysExEncoder.setPartVolume(1, 0)
-            val sysexNativeZeroPart2 = YamahaSysExEncoder.setPartVolumeNative(1, 0)
             midiManager.sendImmediate(sysexZeroPart2)
-            midiManager.sendImmediate(sysexNativeZeroPart2)
             // CC 7 = 0 only when Part 2 owns its channel exclusively (never silence Part 1 sharing Ch 1)
             val ccChannel = resolveExclusiveVolumeCcChannel(1, part2.receiveChannel, state.parts)
             if (ccChannel != null) {
@@ -717,7 +727,7 @@ class PerformanceViewModel(
                 }
             }
             MidiLearnableParameter.REVERB_SEND -> {
-                updatePartFromExternalMidi(partIndex) { it.copy(reverbSend = faderValue) }
+                updatePartFromExternalMidi(partIndex) { it.copy(reverbSend = faderValue, hasCustomReverbSend = true) }
                 val sysex = YamahaSysExEncoder.setPartReverbSend(partIndex, faderValue)
                 val cc = YamahaSysExEncoder.createControlChangeMessage(targetChannel, 91, faderValue)
                 if (isFromBluetooth) {
@@ -728,7 +738,7 @@ class PerformanceViewModel(
                 }
             }
             MidiLearnableParameter.CHORUS_SEND -> {
-                updatePartFromExternalMidi(partIndex) { it.copy(chorusSend = faderValue) }
+                updatePartFromExternalMidi(partIndex) { it.copy(chorusSend = faderValue, hasCustomChorusSend = true) }
                 val sysex = YamahaSysExEncoder.setPartChorusSend(partIndex, faderValue)
                 val cc = YamahaSysExEncoder.createControlChangeMessage(targetChannel, 93, faderValue)
                 if (isFromBluetooth) {
@@ -1160,11 +1170,10 @@ class PerformanceViewModel(
             )
             batchMessages.addAll(voiceChangeMsgs)
 
-            // 3. Volume (if muted or silenced by solo, 0; else part volume) via per-part SysEx (standard + native).
+            // 3. Volume (if muted or silenced by solo, 0; else part volume) via official Multi Part SysEx (0x0E).
             //    CC 7 only when the Part owns its channel exclusively (never overwrite another Part on a shared channel).
             val effectiveVol = part.effectiveVolume(currentState.anySoloActive)
             batchMessages.add(YamahaSysExEncoder.setPartVolume(part.partIndex, effectiveVol))
-            batchMessages.add(YamahaSysExEncoder.setPartVolumeNative(part.partIndex, effectiveVol))
             resolveExclusiveVolumeCcChannel(part.partIndex, part.receiveChannel, currentState.parts)?.let { ch ->
                 batchMessages.add(YamahaSysExEncoder.createControlChangeMessage(ch, 7, effectiveVol))
             }
@@ -1182,9 +1191,11 @@ class PerformanceViewModel(
             batchMessages.add(YamahaSysExEncoder.setPartNoteLimitLow(part.partIndex, part.noteLimitLow))
             batchMessages.add(YamahaSysExEncoder.setPartNoteLimitHigh(part.partIndex, part.noteLimitHigh))
 
-            // 6. Effects: Reverb & Chorus Sends
-            batchMessages.add(YamahaSysExEncoder.setPartReverbSend(part.partIndex, part.reverbSend))
-            batchMessages.add(YamahaSysExEncoder.setPartChorusSend(part.partIndex, part.chorusSend))
+            // 6. Effects: Controlled Reverb & Chorus Sends (clamped <=24 / <=16 for unedited Ch 1 Layer parts)
+            val effectiveRev = YamahaSysExEncoder.resolveEffectiveReverbSend(part, currentState.parts)
+            val effectiveCho = YamahaSysExEncoder.resolveEffectiveChorusSend(part, currentState.parts)
+            batchMessages.add(YamahaSysExEncoder.setPartReverbSend(part.partIndex, effectiveRev))
+            batchMessages.add(YamahaSysExEncoder.setPartChorusSend(part.partIndex, effectiveCho))
 
             // 7. Note Shift / Transpose (never write 2-byte Detune at 0x10 which overwrites 0x11 InsSw)
             batchMessages.add(YamahaSysExEncoder.setPartNoteShift(part.partIndex, part.noteShift))
@@ -1205,12 +1216,8 @@ class PerformanceViewModel(
                 batchMessages.add(YamahaSysExEncoder.createControlChangeMessage(rxCh, 72, part.release))
             }
 
-            // 9. Official MX49/MX61 Receive Switches (37 pp 1F / 20 / 21), neutral Assign Knob values (37 pp 3C / 3D),
-            //    and Expression Pedal (CC 11) Isolation (legacy 37 pp 3B).
+            // 9. Expression Pedal (CC 11) Isolation (legacy 37 pp 3B); official 37 pp 1F/20/21/3C/3D written in pass 11b after all Voice Changes.
             val resolvedSwitches = YamahaSysExEncoder.resolvePartReceiveSwitches(part, currentState.parts, currentState.common)
-            batchMessages.addAll(YamahaSysExEncoder.createPartReceiveSwitchMessages(part, currentState.parts, currentState.common))
-            batchMessages.add(YamahaSysExEncoder.setPartAssignKnob1Value(part.partIndex, 64))
-            batchMessages.add(YamahaSysExEncoder.setPartAssignKnob2Value(part.partIndex, 64))
             batchMessages.add(YamahaSysExEncoder.setPartExpressionReceiveSwitch(part.partIndex, resolvedSwitches.rcvVolumeExpression))
 
             // 10. Insertion Effect / Compressor Parameters & Type:
@@ -1232,7 +1239,11 @@ class PerformanceViewModel(
         // 11. Multi Common Insertion Part Switch (bitmask for Parts 1..16, max 4 parts — preserves Organ Rotary & Compressor)
         batchMessages.add(YamahaSysExEncoder.createInsertionPartSwitchMessage(enabledInsertParts))
 
-        // 11b. AFTER all Voice Changes: apply explicit Assign 1 & Assign 2 -> Part Volume Controller Sets
+        // 11b. AFTER all Voice Changes: re-assert [STORE]-persistent Multi Part (37 pp 1F/20/21/3C/3D) Assign isolation
+        //      and apply Mixing Voice Controller Sets (0D 00 00 <pp> + 40 06 xx) for live Assign 1/2 -> Volume control.
+        currentState.parts.forEach { part ->
+            batchMessages.addAll(YamahaSysExEncoder.createPartMultiPartAssignMessages(part, currentState.parts, currentState.common))
+        }
         currentState.common.assign1Target.targetPartIndex?.let { targetPart ->
             batchMessages.addAll(YamahaSysExEncoder.createAssignKnobPartVolumeControllerSetMessages(targetPart, knobNumber = 1))
         }
@@ -1540,20 +1551,33 @@ class PerformanceViewModel(
             activeCh0PartIndices = activeCh0Indices
         )
 
-        val finalParts = updatedPartsState.map { part ->
+        val rawFinalParts = updatedPartsState.map { part ->
             val idx = part.partIndex
             part.copy(receiveChannel = transition.updatedReceiveChannels[idx])
         }
+        val finalParts = rawFinalParts.map { part ->
+            if (YamahaSysExEncoder.isPartInCh1Layer(part, rawFinalParts)) {
+                val safeRev = YamahaSysExEncoder.resolveEffectiveReverbSend(part, rawFinalParts)
+                val safeCho = YamahaSysExEncoder.resolveEffectiveChorusSend(part, rawFinalParts)
+                part.copy(reverbSend = safeRev, chorusSend = safeCho)
+            } else {
+                part
+            }
+        }
 
-        // 5. Transmit MIDI/SysEx sequence
+        // 5. Transmit MIDI/SysEx sequence (Receive Switches + controlled Reverb/Chorus sends on Ch 1 Layer parts)
         val commonNow = _uiState.value.common
         val routingAndExprMessages = buildList {
             addAll(transition.midiMessages)
             finalParts.forEach { part ->
                 val sw = YamahaSysExEncoder.resolvePartReceiveSwitches(part, finalParts, commonNow)
-                addAll(YamahaSysExEncoder.createPartReceiveSwitchMessages(part, finalParts, commonNow))
+                addAll(YamahaSysExEncoder.createPartMultiPartAssignMessages(part, finalParts, commonNow))
                 add(YamahaSysExEncoder.setPartExpressionReceiveSwitch(part.partIndex, sw.rcvVolumeExpression))
                 add(YamahaSysExEncoder.setPartSustainReceiveSwitch(part.partIndex, true))
+                if (YamahaSysExEncoder.isPartInCh1Layer(part, finalParts)) {
+                    add(YamahaSysExEncoder.setPartReverbSend(part.partIndex, YamahaSysExEncoder.resolveEffectiveReverbSend(part, finalParts)))
+                    add(YamahaSysExEncoder.setPartChorusSend(part.partIndex, YamahaSysExEncoder.resolveEffectiveChorusSend(part, finalParts)))
+                }
             }
         }
         if (routingAndExprMessages.isNotEmpty()) {
@@ -1692,17 +1716,39 @@ class PerformanceViewModel(
                     programChange = voice.programChange
                 )
             )
-            // After Voice Change: ensure Arp Switch and Arp Hold stay OFF on melodic parts (skip Drum Part 10)
+            // After Voice Change: ensure Common & Part Arp Switch/Hold stay OFF on melodic parts (skip Drum Part 10)
+            // Prevents "Param with Voice" on Bell / J-Pop / Synth voices from latching Arp or Arp Hold
             if (partIndex != 9) {
+                add(YamahaSysExEncoder.setMultiCommonArpSwitch(false))
+                add(YamahaSysExEncoder.setCommonArpSwitch(false))
+                add(YamahaSysExEncoder.setCommonArpHold(YamahaSysExEncoder.ARP_HOLD_OFF))
                 add(YamahaSysExEncoder.setPartArpSwitch(partIndex, false))
                 add(YamahaSysExEncoder.setPartArpHold(partIndex, YamahaSysExEncoder.ARP_HOLD_OFF))
             }
             add(YamahaSysExEncoder.setPartSustainReceiveSwitch(partIndex, updatedPart == null || updatedPart.receiveChannel in 0..15))
             if (updatedPart != null) {
+                // Re-apply Mixer Volume, controlled Reverb/Chorus sends, and AEG envelope AFTER Voice Change
+                // so "Param with Voice" (e.g. J-Pop Bell heavy reverb/delay send) never causes ringing or clipping
+                val effectiveVol = updatedPart.effectiveVolume(stateNow.anySoloActive)
+                add(YamahaSysExEncoder.setPartVolume(partIndex, effectiveVol))
+                add(
+                    YamahaSysExEncoder.setPartReverbSend(
+                        partIndex,
+                        YamahaSysExEncoder.resolveEffectiveReverbSend(updatedPart, stateNow.parts)
+                    )
+                )
+                add(
+                    YamahaSysExEncoder.setPartChorusSend(
+                        partIndex,
+                        YamahaSysExEncoder.resolveEffectiveChorusSend(updatedPart, stateNow.parts)
+                    )
+                )
+                add(YamahaSysExEncoder.setPartAegAttack(partIndex, updatedPart.attack))
+                add(YamahaSysExEncoder.setPartAegDecay(partIndex, updatedPart.decay))
+                add(YamahaSysExEncoder.setPartAegRelease(partIndex, updatedPart.release))
+
                 add(YamahaSysExEncoder.setPartModulationReceiveSwitch(partIndex, updatedPart.isModulationEnabled))
-                addAll(YamahaSysExEncoder.createPartReceiveSwitchMessages(updatedPart, stateNow.parts, stateNow.common))
-                add(YamahaSysExEncoder.setPartAssignKnob1Value(partIndex, 64))
-                add(YamahaSysExEncoder.setPartAssignKnob2Value(partIndex, 64))
+                addAll(YamahaSysExEncoder.createPartMultiPartAssignMessages(updatedPart, stateNow.parts, stateNow.common))
                 // Re-apply Assign 1/2 -> Part Volume Controller Set if this Part is targeted
                 if (stateNow.common.assign1Target.targetPartIndex == partIndex) {
                     addAll(YamahaSysExEncoder.createAssignKnobPartVolumeControllerSetMessages(partIndex, knobNumber = 1))
@@ -1842,7 +1888,7 @@ class PerformanceViewModel(
 
     fun setPartReverbSend(partIndex: Int, reverb: Int) {
         val clamped = reverb.coerceIn(0, 127)
-        updatePart(partIndex) { it.copy(reverbSend = clamped) }
+        updatePart(partIndex) { it.copy(reverbSend = clamped, hasCustomReverbSend = true) }
 
         val sysex = YamahaSysExEncoder.setPartReverbSend(partIndex, clamped)
         midiManager.sendThrottled("PART_${partIndex}_REV", sysex)
@@ -1850,7 +1896,7 @@ class PerformanceViewModel(
 
     fun setPartChorusSend(partIndex: Int, chorus: Int) {
         val clamped = chorus.coerceIn(0, 127)
-        updatePart(partIndex) { it.copy(chorusSend = clamped) }
+        updatePart(partIndex) { it.copy(chorusSend = clamped, hasCustomChorusSend = true) }
 
         val sysex = YamahaSysExEncoder.setPartChorusSend(partIndex, clamped)
         midiManager.sendThrottled("PART_${partIndex}_CHO", sysex)
@@ -2098,9 +2144,8 @@ class PerformanceViewModel(
         parts.forEach { part ->
             val effectiveVol = part.effectiveVolume(anySolo)
 
-            // 1. SysEx Multi Part Parameter Change: Part Volume (Standard + Native), base-0 part addressing
+            // 1. Official SysEx Multi Part Parameter Change: Part Volume (37 <pp> 0E), base-0 part addressing
             messages.add(YamahaSysExEncoder.setPartVolume(part.partIndex, effectiveVol))
-            messages.add(YamahaSysExEncoder.setPartVolumeNative(part.partIndex, effectiveVol))
 
             // 2. MIDI Channel Control Change messages: CC 7 (Volume) only, and only on channels exclusively owned by this Part.
             //    Do NOT send CC 11 = 0 so the physical Expression Pedal (CC 11) remains active for Layer parts.
@@ -2453,7 +2498,6 @@ class PerformanceViewModel(
             midiManager.sendSequence(voiceMsgs, delayMs = 10L)
 
             midiManager.sendImmediate(YamahaSysExEncoder.setPartVolume(part.partIndex, part.volume))
-            midiManager.sendImmediate(YamahaSysExEncoder.setPartVolumeNative(part.partIndex, part.volume))
             midiManager.sendImmediate(YamahaSysExEncoder.setPartSustainReceiveSwitch(part.partIndex, true))
             midiManager.sendImmediate(YamahaSysExEncoder.setPartPan(part.partIndex, part.pan))
             midiManager.sendImmediate(YamahaSysExEncoder.setPartReverbSend(part.partIndex, part.reverbSend))

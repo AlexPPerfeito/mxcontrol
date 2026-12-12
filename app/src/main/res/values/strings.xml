@@ -507,4 +507,5 @@
     <string name="dialog_assign_knobs_hint">No painel do MX61, selecione [KNOB FUNCTION] no 3º LED (Tone 3) para usar Assign 1 e Assign 2. As chaves Receive AKN1/AKN2 isolam apenas a parte escolhida mesmo em Layer no Ch 1, sendo salvas no JSON e enviadas ao sincronizar / [STORE].</string>
     <string name="btn_assign_knobs_reset">Padrão</string>
     <string name="save_keyboard_assign_summary_label">Knobs Assign 1 &amp; 2:</string>
+    <string name="save_keyboard_assign_voice_store_hint">Nota MX61: o [STORE] da Performance grava o isolamento AKN1/AKN2 (bloco 37 pp 21). Se a parte alvo usar Voice Preset e você quiser manter Assign 1/2 como Volume sem o app conectado, salve antes essa Voice editada em um slot User Voice ([EDIT] → 02:Part → [STORE]) antes do [STORE] da Performance.</string>
 </resources>

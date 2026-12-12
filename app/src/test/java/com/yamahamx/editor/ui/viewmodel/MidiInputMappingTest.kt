@@ -133,4 +133,48 @@ class MidiInputMappingTest {
         // Must NOT include Part 1 (Ch 1)
         org.junit.Assert.assertFalse(activeChannels.contains(1))
     }
+
+    @Test
+    fun testBuildPartVolumeDispatchMessagesNeverSendsArpSendsOrBankMsbCorruption() {
+        // 4 parts layered on Ch 1 (including Part 4 = index 3 J-Pop Bell), Part 5 = exclusive Ch 5
+        val parts = List(16) { idx ->
+            when (idx) {
+                0, 1, 2, 3 -> MultiPartState(partIndex = idx, receiveChannel = 0, isLayerSelected = idx > 0)
+                else -> MultiPartState(partIndex = idx, receiveChannel = idx)
+            }
+        }
+
+        // Raising Part 4 volume on shared Ch 1 Layer: ONLY 37 03 0E <vol> (no CC 7, no 37 03 00, no Arp, no Reverb/Chorus)
+        val layerVolMsgs = PerformanceViewModel.buildPartVolumeDispatchMessages(
+            partIndex = 3,
+            targetChannel = 0,
+            effectiveVol = 115,
+            parts = parts
+        )
+        assertEquals(1, layerVolMsgs.size)
+        assertEquals("PART_3_VOL", layerVolMsgs[0].first)
+        org.junit.Assert.assertArrayEquals(
+            com.yamahamx.editor.data.midi.YamahaSysExEncoder.setPartVolume(3, 115),
+            layerVolMsgs[0].second
+        )
+
+        // Raising Part 5 volume on exclusive Ch 5: ONLY 37 04 0E <vol> + CC 07 on Ch 5
+        val exclVolMsgs = PerformanceViewModel.buildPartVolumeDispatchMessages(
+            partIndex = 4,
+            targetChannel = 4,
+            effectiveVol = 90,
+            parts = parts
+        )
+        assertEquals(2, exclVolMsgs.size)
+        assertEquals("PART_4_VOL", exclVolMsgs[0].first)
+        assertEquals("PART_4_CC7", exclVolMsgs[1].first)
+        org.junit.Assert.assertArrayEquals(
+            com.yamahamx.editor.data.midi.YamahaSysExEncoder.setPartVolume(4, 90),
+            exclVolMsgs[0].second
+        )
+        org.junit.Assert.assertArrayEquals(
+            byteArrayOf(0xB4.toByte(), 7, 90),
+            exclVolMsgs[1].second
+        )
+    }
 }

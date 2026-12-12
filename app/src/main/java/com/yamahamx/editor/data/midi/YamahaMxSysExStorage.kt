@@ -197,10 +197,9 @@ object YamahaMxSysExStorage {
             )
             batchMessages.addAll(voiceChangeMsgs)
 
-            // Volume (effective volume = 0 when muted or silenced by solo)
+            // Volume (effective volume = 0 when muted or silenced by solo) via official Multi Part SysEx (37 pp 0E)
             val effectiveVol = part.effectiveVolume(state.anySoloActive)
             batchMessages.add(YamahaSysExEncoder.setPartVolume(pIdx, effectiveVol))
-            batchMessages.add(YamahaSysExEncoder.setPartVolumeNative(pIdx, effectiveVol))
 
             // CC 7 only when the Part owns its channel exclusively
             val isExclusiveChannel = rxCh in 0..15 && state.parts.none { it.partIndex != pIdx && it.receiveChannel == rxCh }
@@ -221,9 +220,11 @@ object YamahaMxSysExStorage {
             batchMessages.add(YamahaSysExEncoder.setPartNoteLimitLow(pIdx, part.noteLimitLow))
             batchMessages.add(YamahaSysExEncoder.setPartNoteLimitHigh(pIdx, part.noteLimitHigh))
 
-            // Effects: Reverb & Chorus Sends
-            batchMessages.add(YamahaSysExEncoder.setPartReverbSend(pIdx, part.reverbSend))
-            batchMessages.add(YamahaSysExEncoder.setPartChorusSend(pIdx, part.chorusSend))
+            // Effects: Controlled Reverb & Chorus Sends (clamped <=24 / <=16 for unedited Ch 1 Layer parts)
+            val effectiveRev = YamahaSysExEncoder.resolveEffectiveReverbSend(part, state.parts)
+            val effectiveCho = YamahaSysExEncoder.resolveEffectiveChorusSend(part, state.parts)
+            batchMessages.add(YamahaSysExEncoder.setPartReverbSend(pIdx, effectiveRev))
+            batchMessages.add(YamahaSysExEncoder.setPartChorusSend(pIdx, effectiveCho))
 
             // Note Shift / Transpose (never write 2-byte Detune at 0x10 which overwrites 0x11 InsSw)
             batchMessages.add(YamahaSysExEncoder.setPartNoteShift(pIdx, part.noteShift))
@@ -244,13 +245,8 @@ object YamahaMxSysExStorage {
                 batchMessages.add(YamahaSysExEncoder.createControlChangeMessage(rxCh, 72, part.release))
             }
 
-            // Official MX49/MX61 Receive Switches (37 pp 1F / 20 / 21) & neutral Assign Knob 1/2 values (37 pp 3C / 3D)
-            val resolvedSwitches = YamahaSysExEncoder.resolvePartReceiveSwitches(part, state.parts, state.common)
-            batchMessages.addAll(YamahaSysExEncoder.createPartReceiveSwitchMessages(part, state.parts, state.common))
-            batchMessages.add(YamahaSysExEncoder.setPartAssignKnob1Value(pIdx, 64))
-            batchMessages.add(YamahaSysExEncoder.setPartAssignKnob2Value(pIdx, 64))
-
             // Expression Pedal (CC 11) Isolation (legacy compatibility 37 pp 3B)
+            val resolvedSwitches = YamahaSysExEncoder.resolvePartReceiveSwitches(part, state.parts, state.common)
             batchMessages.add(YamahaSysExEncoder.setPartExpressionReceiveSwitch(pIdx, resolvedSwitches.rcvVolumeExpression))
 
             // Insertion Effect / Compressor Parameters & Type:
@@ -272,8 +268,11 @@ object YamahaMxSysExStorage {
         // 4. Multi Common Insertion Part Switch (bitmask for Parts 1..16, max 4 parts — preserves Organ Rotary & Compressor)
         batchMessages.add(YamahaSysExEncoder.createInsertionPartSwitchMessage(enabledInsertParts))
 
-        // 4b. AFTER all Voice Changes: apply explicit Assign 1 & Assign 2 -> Part Volume Controller Sets
-        //     in the Mixing Voice Edit Buffer (0D 00 00 <pp> + 40 06 xx) so they are never overwritten by Voice load.
+        // 4b. AFTER all Voice Changes: write [STORE]-persistent Multi Part (37 pp 1F/20/21/3C/3D) Assign isolation
+        //     and apply Mixing Voice Controller Sets (0D 00 00 <pp> + 40 06 xx) so they are never overwritten by Voice load.
+        state.parts.forEach { part ->
+            batchMessages.addAll(YamahaSysExEncoder.createPartMultiPartAssignMessages(part, state.parts, state.common))
+        }
         state.common.assign1Target.targetPartIndex?.let { targetPart ->
             batchMessages.addAll(YamahaSysExEncoder.createAssignKnobPartVolumeControllerSetMessages(targetPart, knobNumber = 1))
         }

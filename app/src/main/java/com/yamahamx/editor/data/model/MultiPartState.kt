@@ -12,6 +12,8 @@ data class MultiPartState(
     val pan: Int = 64, // 1..127, Center = 64 (SysEx AddrLow: 0x0F)
     val reverbSend: Int = 12, // 0..127 (SysEx AddrLow: 0x12)
     val chorusSend: Int = 0, // 0..127 (SysEx AddrLow: 0x13)
+    val hasCustomReverbSend: Boolean = false, // True once user manually edits Reverb Send
+    val hasCustomChorusSend: Boolean = false, // True once user manually edits Chorus Send
     val noteShift: Int = 64, // 40..88 (-24..+24 semitones, Center = 64) (SysEx AddrLow: 0x16)
     val noteLimitLow: Int = 0, // 0..127 (SysEx AddrLow: 0x08)
     val noteLimitHigh: Int = 127, // 0..127 (SysEx AddrLow: 0x09)

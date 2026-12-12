@@ -336,21 +336,24 @@ class YamahaSysExEncoderTest {
 
     @Test
     fun testPartVolumeNativeAndSustainReceiveSwitchSysEx() {
-        // Native Part 1 Volume = 100 (0x64): F0 43 10 7F 17 37 00 00 00 64 F7
-        val expectedNativePart1 = byteArrayOf(
+        // Legacy setPartVolumeNative now delegates safely to official Multi Part Volume (37 <pp> 0E <vol>)
+        // and NEVER writes to 37 <pp> 00 00 <vol> (which previously corrupted Bank Select MSB at 37 <pp> 01).
+        val expectedPart1 = byteArrayOf(
             0xF0.toByte(), 0x43.toByte(), 0x10.toByte(), 0x7F.toByte(), 0x17.toByte(),
-            0x37.toByte(), 0x00.toByte(), 0x00.toByte(), 0x00.toByte(), 0x64.toByte(),
+            0x37.toByte(), 0x00.toByte(), 0x0E.toByte(), 0x64.toByte(),
             0xF7.toByte()
         )
-        assertArrayEquals(expectedNativePart1, YamahaSysExEncoder.setPartVolumeNative(0, 100))
+        @Suppress("DEPRECATION")
+        assertArrayEquals(expectedPart1, YamahaSysExEncoder.setPartVolumeNative(0, 100))
 
-        // Native Part 3 Volume = 80 (0x50): F0 43 10 7F 17 37 02 00 00 50 F7 (verifying Part 3 base-0 = 0x02)
-        val expectedNativePart3 = byteArrayOf(
+        // Part 3 Volume = 80 (0x50): F0 43 10 7F 17 37 02 0E 50 F7 (verifying Part 3 base-0 = 0x02)
+        val expectedPart3 = byteArrayOf(
             0xF0.toByte(), 0x43.toByte(), 0x10.toByte(), 0x7F.toByte(), 0x17.toByte(),
-            0x37.toByte(), 0x02.toByte(), 0x00.toByte(), 0x00.toByte(), 0x50.toByte(),
+            0x37.toByte(), 0x02.toByte(), 0x0E.toByte(), 0x50.toByte(),
             0xF7.toByte()
         )
-        assertArrayEquals(expectedNativePart3, YamahaSysExEncoder.setPartVolumeNative(2, 80))
+        @Suppress("DEPRECATION")
+        assertArrayEquals(expectedPart3, YamahaSysExEncoder.setPartVolumeNative(2, 80))
 
         // Receive Sustain Switch ON (0x01) on Part 1 (0x00): F0 43 10 7F 17 37 00 3A 01 F7
         val expectedSustainOnPart1 = byteArrayOf(
@@ -367,6 +370,66 @@ class YamahaSysExEncoderTest {
             0xF7.toByte()
         )
         assertArrayEquals(expectedSustainOnPart3, YamahaSysExEncoder.setPartSustainReceiveSwitch(2, true))
+    }
+
+    @Test
+    fun testCreatePartVolumeMessagesStrictlySendsVolumeOnly() {
+        // Shared Ch 1 Layer (Part 4 = index 3, exclusiveCcChannel = null): ONLY 37 03 0E <vol>
+        val sharedMsgs = YamahaSysExEncoder.createPartVolumeMessages(partIndex = 3, volume = 110, exclusiveCcChannel = null)
+        assertEquals(1, sharedMsgs.size)
+        assertArrayEquals(
+            byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x37, 0x03, 0x0E, 110, 0xF7.toByte()),
+            sharedMsgs[0]
+        )
+
+        // Exclusive channel (Part 4 = index 3, Ch 4 = index 3): ONLY 37 03 0E <vol> + CC 07 on Ch 4
+        val exclMsgs = YamahaSysExEncoder.createPartVolumeMessages(partIndex = 3, volume = 95, exclusiveCcChannel = 3)
+        assertEquals(2, exclMsgs.size)
+        assertArrayEquals(
+            byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x37, 0x03, 0x0E, 95, 0xF7.toByte()),
+            exclMsgs[0]
+        )
+        assertArrayEquals(byteArrayOf(0xB3.toByte(), 7, 95), exclMsgs[1])
+    }
+
+    @Test
+    fun testLayerControlledReverbAndChorusSends() {
+        val jpopBell = com.yamahamx.editor.data.model.YamahaVoice(845, "J-Pop", "CP", "Bell", 63, 1, 22)
+        val parts = (0..15).map { idx ->
+            when (idx) {
+                0 -> com.yamahamx.editor.data.model.MultiPartState(
+                    partIndex = 0, receiveChannel = 0, reverbSend = 40, chorusSend = 30,
+                    hasCustomReverbSend = false, hasCustomChorusSend = false
+                )
+                1 -> com.yamahamx.editor.data.model.MultiPartState(
+                    partIndex = 1, receiveChannel = 0, isLayerSelected = true, reverbSend = 55, chorusSend = 42,
+                    hasCustomReverbSend = true, hasCustomChorusSend = true
+                )
+                3 -> com.yamahamx.editor.data.model.MultiPartState(
+                    partIndex = 3, voice = jpopBell, receiveChannel = 0, isLayerSelected = true,
+                    reverbSend = 64, chorusSend = 50, hasCustomReverbSend = false, hasCustomChorusSend = false
+                )
+                4 -> com.yamahamx.editor.data.model.MultiPartState(
+                    partIndex = 4, receiveChannel = 4, isLayerSelected = false,
+                    reverbSend = 70, chorusSend = 60, hasCustomReverbSend = false, hasCustomChorusSend = false
+                )
+                else -> com.yamahamx.editor.data.model.MultiPartState(partIndex = idx, receiveChannel = idx)
+            }
+        }
+
+        // Unedited Ch 1 Layer parts (P1 & P4 J-Pop) are clamped to Reverb <= 24 and Chorus <= 16
+        assertEquals(24, YamahaSysExEncoder.resolveEffectiveReverbSend(parts[0], parts))
+        assertEquals(16, YamahaSysExEncoder.resolveEffectiveChorusSend(parts[0], parts))
+        assertEquals(24, YamahaSysExEncoder.resolveEffectiveReverbSend(parts[3], parts))
+        assertEquals(16, YamahaSysExEncoder.resolveEffectiveChorusSend(parts[3], parts))
+
+        // Manually adjusted Ch 1 Layer part (P2) preserves explicit user sends
+        assertEquals(55, YamahaSysExEncoder.resolveEffectiveReverbSend(parts[1], parts))
+        assertEquals(42, YamahaSysExEncoder.resolveEffectiveChorusSend(parts[1], parts))
+
+        // Non-layer exclusive part (P5 on Ch 5) preserves its sends untouched
+        assertEquals(70, YamahaSysExEncoder.resolveEffectiveReverbSend(parts[4], parts))
+        assertEquals(60, YamahaSysExEncoder.resolveEffectiveChorusSend(parts[4], parts))
     }
 
     @Test
@@ -748,5 +811,41 @@ class YamahaSysExEncoderTest {
             byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x40, 0x06, 0x0E, 0x00, 0x00, 0xF7.toByte()),
             clearMsgs[2]
         )
+    }
+
+    @Test
+    fun testMultiPartAssignPersistenceBlock37ppXx() {
+        val parts = (0..15).map { idx ->
+            when (idx) {
+                0, 1, 2, 3 -> com.yamahamx.editor.data.model.MultiPartState(
+                    partIndex = idx,
+                    receiveChannel = 0,
+                    isLayerSelected = idx > 0
+                )
+                else -> com.yamahamx.editor.data.model.MultiPartState(partIndex = idx, receiveChannel = idx)
+            }
+        }
+        val common = com.yamahamx.editor.data.model.MultiCommonState(
+            assign1Target = com.yamahamx.editor.data.model.AssignKnobTarget.PART_3_VOLUME,
+            assign2Target = com.yamahamx.editor.data.model.AssignKnobTarget.PART_4_VOLUME
+        )
+
+        // Part 3 (index 2): 37 02 1F=7C, 37 02 20=6C, 37 02 21=6F (AKN1 ON, AKN2 OFF), 37 02 3C=40, 37 02 3D=40
+        val p3Msgs = YamahaSysExEncoder.createPartMultiPartAssignMessages(parts[2], parts, common)
+        assertEquals(5, p3Msgs.size)
+        assertArrayEquals(byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x37, 0x02, 0x1F, 0x7C, 0xF7.toByte()), p3Msgs[0])
+        assertArrayEquals(byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x37, 0x02, 0x20, 0x6C, 0xF7.toByte()), p3Msgs[1])
+        assertArrayEquals(byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x37, 0x02, 0x21, 0x6F, 0xF7.toByte()), p3Msgs[2])
+        assertArrayEquals(byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x37, 0x02, 0x3C, 0x40, 0xF7.toByte()), p3Msgs[3])
+        assertArrayEquals(byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x37, 0x02, 0x3D, 0x40, 0xF7.toByte()), p3Msgs[4])
+
+        // Part 4 (index 3): 37 03 21=77 (AKN1 OFF, AKN2 ON)
+        val p4Msgs = YamahaSysExEncoder.createPartMultiPartAssignMessages(parts[3], parts, common)
+        assertEquals(5, p4Msgs.size)
+        assertArrayEquals(byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x37, 0x03, 0x21, 0x77, 0xF7.toByte()), p4Msgs[2])
+
+        // Part 1 (index 0): 37 00 21=67 (AKN1 OFF, AKN2 OFF)
+        val p1Msgs = YamahaSysExEncoder.createPartMultiPartAssignMessages(parts[0], parts, common)
+        assertArrayEquals(byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x37, 0x00, 0x21, 0x67, 0xF7.toByte()), p1Msgs[2])
     }
 }

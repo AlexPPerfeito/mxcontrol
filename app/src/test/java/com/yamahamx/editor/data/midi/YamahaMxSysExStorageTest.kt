@@ -420,10 +420,20 @@ class YamahaMxSysExStorageTest {
         assertTrue(messages.any { it.contentEquals(YamahaSysExEncoder.setPartReceiveSwitch3(2, rcvAkn1 = true, rcvAkn2 = false)) })
         assertTrue(messages.any { it.contentEquals(YamahaSysExEncoder.setPartReceiveSwitch3(3, rcvAkn1 = false, rcvAkn2 = true)) })
 
-        // 5. Mixing Voice Controller Set 4 (P3 -> Volume) & Set 5 (P4 -> Volume) MUST be sent AFTER all Voice Changes
+        // 5. [STORE]-persistent Multi Part Receive Switches (37 pp 1F/20/21) & neutral 37 pp 3C/3D
+        //    AND Mixing Voice Controller Sets (40 06 xx) MUST ALL be written AFTER the last Voice Change
         val lastVoiceChangeIdx = messages.indexOfLast {
             it.size == 10 && it[0] == 0xF0.toByte() && it[5] == 0x37.toByte() && it[7] == YamahaSysExEncoder.ADDR_LOW_PART_PROGRAM_NUMBER
         }
+        val p3Rcv3Idx = messages.indexOfLast {
+            it.contentEquals(YamahaSysExEncoder.setPartReceiveSwitch3(2, rcvAkn1 = true, rcvAkn2 = false))
+        }
+        val p4Rcv3Idx = messages.indexOfLast {
+            it.contentEquals(YamahaSysExEncoder.setPartReceiveSwitch3(3, rcvAkn1 = false, rcvAkn2 = true))
+        }
+        assertTrue("Part 3 37 02 21 (AKN1 ON) must be written AFTER all Voice Changes", p3Rcv3Idx > lastVoiceChangeIdx)
+        assertTrue("Part 4 37 03 21 (AKN2 ON) must be written AFTER all Voice Changes", p4Rcv3Idx > lastVoiceChangeIdx)
+
         val p3SelectIdx = messages.indexOfLast {
             it.contentEquals(byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x0D, 0x00, 0x00, 0x02, 0xF7.toByte()))
         }
@@ -439,6 +449,52 @@ class YamahaMxSysExStorageTest {
         assertTrue(
             "Controller Set 5 Dest = Volume (00 41) must be present",
             messages.any { it.contentEquals(byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x40, 0x06, 0x12, 0x00, 0x41, 0xF7.toByte())) }
+        )
+
+        // 6. Must NEVER emit legacy bogus 37 <pp> 00 00 <vol> (corrupted Part Mode / Bank Select MSB 37 <pp> 01)
+        assertFalse(
+            "Edit Buffer sync must NEVER write to 37 <pp> 00 (clobbers Bank Select MSB)",
+            messages.any { it.size >= 10 && it[0] == 0xF0.toByte() && it[5] == 0x37.toByte() && it[7] == 0x00.toByte() }
+        )
+    }
+
+    @Test
+    fun testLayerCh1ControlledReverbAndChorusSendsAndCleanVolumeSysEx() {
+        val jpopBell = YamahaVoice(845, "J-Pop", "CP", "Bell", 63, 1, 22)
+        val parts = (0..15).map { idx ->
+            when (idx) {
+                0 -> MultiPartState(
+                    partIndex = 0, receiveChannel = 0, reverbSend = 40, chorusSend = 32,
+                    hasCustomReverbSend = false, hasCustomChorusSend = false
+                )
+                1 -> MultiPartState(
+                    partIndex = 1, receiveChannel = 0, isLayerSelected = true, reverbSend = 48, chorusSend = 30,
+                    hasCustomReverbSend = true, hasCustomChorusSend = true
+                )
+                3 -> MultiPartState(
+                    partIndex = 3, voice = jpopBell, receiveChannel = 0, isLayerSelected = true,
+                    volume = 110, reverbSend = 64, chorusSend = 50,
+                    hasCustomReverbSend = false, hasCustomChorusSend = false
+                )
+                else -> MultiPartState(partIndex = idx, receiveChannel = idx)
+            }
+        }
+        val state = PerformanceState(parts = parts, common = MultiCommonState(performanceName = "JPopLayer"))
+        val messages = YamahaMxSysExStorage.buildStandardPerformanceSyncMessages(state)
+
+        // Unedited Ch 1 Layer Part 4 (J-Pop Bell) must have Reverb clamped to 24 (0x18) & Chorus to 16 (0x10)
+        assertTrue(messages.any { it.contentEquals(YamahaSysExEncoder.setPartReverbSend(3, 24)) })
+        assertTrue(messages.any { it.contentEquals(YamahaSysExEncoder.setPartChorusSend(3, 16)) })
+
+        // Manually adjusted Ch 1 Layer Part 2 preserves explicit Reverb 48 & Chorus 30
+        assertTrue(messages.any { it.contentEquals(YamahaSysExEncoder.setPartReverbSend(1, 48)) })
+        assertTrue(messages.any { it.contentEquals(YamahaSysExEncoder.setPartChorusSend(1, 30)) })
+
+        // Part 4 volume sent strictly via 37 03 0E <110> and NEVER via 37 03 00 00 <110>
+        assertTrue(messages.any { it.contentEquals(YamahaSysExEncoder.setPartVolume(3, 110)) })
+        assertFalse(
+            "Must NOT write 37 <pp> 00 during sync",
+            messages.any { it.size >= 10 && it[0] == 0xF0.toByte() && it[5] == 0x37.toByte() && it[7] == 0x00.toByte() }
         )
     }
 }
