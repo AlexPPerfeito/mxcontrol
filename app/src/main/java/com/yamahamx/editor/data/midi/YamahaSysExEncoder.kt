@@ -1,8 +1,23 @@
 package com.yamahamx.editor.data.midi
 
+import com.yamahamx.editor.data.model.AssignKnobTarget
+import com.yamahamx.editor.data.model.MultiCommonState
 import com.yamahamx.editor.data.model.MultiPartState
 import com.yamahamx.editor.data.model.YamahaVoice
 import java.util.Locale
+
+/**
+ * Resolved Yamaha MX49/MX61 hardware Receive Switches for a single Multi Part
+ * (`37 pp 20` and `37 pp 21` in the official MX49/MX61 Data List, Page 61).
+ */
+data class PartReceiveSwitches(
+    val rcvVolumeExpression: Boolean,
+    val rcvPan: Boolean,
+    val rcvSustain: Boolean,
+    val rcvModulation: Boolean,
+    val rcvAssignKnob1: Boolean,
+    val rcvAssignKnob2: Boolean
+)
 
 /**
  * Yamaha MX49 / MX61 System Exclusive (SysEx) Parameter Change and MIDI message encoder.
@@ -24,11 +39,27 @@ object YamahaSysExEncoder {
     const val MODEL_ID_2: Byte = 0x17.toByte()
 
     // High Addresses
+    const val ADDR_HIGH_SYSTEM: Byte = 0x00.toByte()
     const val ADDR_HIGH_MULTI_COMMON: Byte = 0x36.toByte()
     const val ADDR_HIGH_MULTI_PART: Byte = 0x37.toByte()
 
-    // Multi Common Low Addresses
+    // System Controller Number Addresses (AddrHigh = 0x00, AddrMid = 0x00, Data List Page 58)
+    const val ADDR_LOW_SYSTEM_CC_ASSIGN_1: Byte = 0x2C.toByte() // Default 0x10 (CC 16)
+    const val ADDR_LOW_SYSTEM_CC_ASSIGN_2: Byte = 0x2D.toByte() // Default 0x11 (CC 17)
+    const val DEFAULT_ASSIGN_1_CC: Int = 16 // 0x10
+    const val DEFAULT_ASSIGN_2_CC: Int = 17 // 0x11
+
+    // Multi Common Low Addresses (AddrHigh = 0x36, AddrMid = 0x00, Data List Page 59)
+    const val ADDR_LOW_COMMON_PAN: Byte = 0x1F.toByte()           // 01..7F (Center 0x40)
+    const val ADDR_LOW_COMMON_CUTOFF: Byte = 0x2A.toByte()        // 00..7F (Offset 0 = 0x40)
+    const val ADDR_LOW_COMMON_RESONANCE: Byte = 0x2B.toByte()     // 00..7F (Offset 0 = 0x40)
+    const val ADDR_LOW_COMMON_ASSIGN_KNOB_1: Byte = 0x2C.toByte() // 00..7F (Offset 0 = 0x40)
+    const val ADDR_LOW_COMMON_ASSIGN_KNOB_2: Byte = 0x2D.toByte() // 00..7F (Offset 0 = 0x40)
+    const val ADDR_LOW_COMMON_VOLUME: Byte = 0x38.toByte()        // 00..7F (Default 0x7F)
     const val ADDR_LOW_COMMON_PART_1_2_LINK: Byte = 0x44.toByte()
+
+    // Arpeggio Common Switch (AddrHigh = 0x36, AddrMid = 0x30, AddrLow = 0x04, Data List Page 60)
+    const val ADDR_LOW_COMMON_ARP_SWITCH: Byte = 0x04.toByte()    // 0x00 = off, 0x01 = on
 
     // Multi Master EQ Addresses (AddrHigh = 0x36, AddrMid = 0x10)
     const val ADDR_MID_MASTER_EQ: Byte = 0x10.toByte()
@@ -58,11 +89,20 @@ object YamahaSysExEncoder {
     const val ADDR_LOW_PART_REVERB_SEND: Byte = 0x12.toByte()
     const val ADDR_LOW_PART_CHORUS_SEND: Byte = 0x13.toByte()
     const val ADDR_LOW_PART_NOTE_SHIFT: Byte = 0x16.toByte()
+    // Official MX49/MX61 Multi Part Receive Switch Bitmasks (Data List Page 61)
+    // 37 pp 1F: bit6=PB, bit5=AT, bit4=PC, bit3=Bank, bit2=CC (Default 0x7C)
+    // 37 pp 20: bit6=FC2, bit5=FC1, bit3=MW, bit2=Sustain/Sostenuto, bit1=Pan, bit0=Vol/Exp (Default 0x6F)
+    // 37 pp 21: bit6=ASW2, bit5=ASW1, bit4=AKN2, bit3=AKN1, bit2=RB, bit1=BC, bit0=FS (Default 0x7F)
+    const val ADDR_LOW_PART_RCV_SWITCH_1: Byte = 0x1F.toByte()
+    const val ADDR_LOW_PART_RCV_SWITCH_2: Byte = 0x20.toByte()
+    const val ADDR_LOW_PART_RCV_SWITCH_3: Byte = 0x21.toByte()
     const val ADDR_LOW_PART_CUTOFF: Byte = 0x2D.toByte()
     const val ADDR_LOW_PART_RESONANCE: Byte = 0x2E.toByte()
     const val ADDR_LOW_PART_RCV_MODULATION_SWITCH: Byte = 0x38.toByte()
     const val ADDR_LOW_PART_RCV_SUSTAIN_SWITCH: Byte = 0x3A.toByte() // 0x00 (Off), 0x01 (On)
     const val ADDR_LOW_PART_RCV_EXPRESSION_SWITCH: Byte = 0x3B.toByte() // 0x00 (Off), 0x01 (On)
+    const val ADDR_LOW_PART_ASSIGN_KNOB_1_VALUE: Byte = 0x3C.toByte() // -64..+63 (Center 0x40)
+    const val ADDR_LOW_PART_ASSIGN_KNOB_2_VALUE: Byte = 0x3D.toByte() // -64..+63 (Center 0x40)
 
     // Multi Common Insertion Switch (AddrHigh = 0x36, AddrMid = 0x00, AddrLow = 0x4C, 4 bytes bitmask)
     const val ADDR_LOW_COMMON_INSERTION_PART_SWITCH: Byte = 0x4C.toByte()
@@ -78,10 +118,31 @@ object YamahaSysExEncoder {
     const val ADDR_LOW_PART_COMP_ATTACK: Byte = 0x33.toByte()
     const val ADDR_LOW_PART_COMP_RELEASE: Byte = 0x34.toByte()
 
-    // Voice Insert Eff / Mixing Voice Edit Buffer Constants
+    // Voice Insert Eff / Mixing Voice Edit Buffer Constants (Data List Pages 52, 58, 63)
     const val ADDR_HIGH_PART_SET_CONTROL: Byte = 0x0D.toByte()
     const val ADDR_HIGH_VOICE_COMMON: Byte = 0x40.toByte()
     const val ADDR_MID_VOICE_INSERTION_A: Byte = 0x03.toByte()
+    const val ADDR_MID_VOICE_CONTROLLER: Byte = 0x06.toByte()
+
+    // Normal Voice Common Controller Sets 4 (default AKN1) & 5 (default AKN2) (Data List Page 63)
+    const val ADDR_LOW_CTRL_SET_4_DEPTH: Byte = 0x0C.toByte()
+    const val ADDR_LOW_CTRL_SET_4_SOURCE: Byte = 0x0D.toByte()
+    const val ADDR_LOW_CTRL_SET_4_DEST: Byte = 0x0E.toByte() // 2 bytes
+    const val ADDR_LOW_CTRL_SET_5_DEPTH: Byte = 0x10.toByte()
+    const val ADDR_LOW_CTRL_SET_5_SOURCE: Byte = 0x11.toByte()
+    const val ADDR_LOW_CTRL_SET_5_DEST: Byte = 0x12.toByte() // 2 bytes
+
+    // Controller Set Source Codes (Data List Page 63)
+    const val CTRL_SOURCE_AKN1: Byte = 0x08.toByte() // Assignable Knob 1
+    const val CTRL_SOURCE_AKN2: Byte = 0x09.toByte() // Assignable Knob 2
+
+    // Controller Set Destination Codes (Control List, Data List Page 52)
+    const val CTRL_DEST_OFF_MSB: Byte = 0x00.toByte()
+    const val CTRL_DEST_OFF_LSB: Byte = 0x00.toByte()       // 0 = off
+    const val CTRL_DEST_VOLUME_MSB: Byte = 0x00.toByte()
+    const val CTRL_DEST_VOLUME_LSB: Byte = 0x41.toByte()    // 65 = Volume (Common)
+    const val CTRL_DEPTH_NEUTRAL: Byte = 0x40.toByte()      // 0
+    const val CTRL_DEPTH_MAX_POSITIVE: Byte = 0x7F.toByte() // +63
 
     // Yamaha VCM / Classic Compressor Tables
     val COMPRESSOR_RATIO_LABELS = arrayOf("1.0:1", "1.5:1", "2.0:1", "3.0:1", "5.0:1", "7.0:1", "10:1", "20:1")
@@ -1028,6 +1089,446 @@ object YamahaSysExEncoder {
             ADDR_LOW_PART_AEG_RELEASE,
             release.coerceIn(0, 127).toByte()
         )
+    }
+
+    // =========================================================================
+    // OFFICIAL MX49/MX61 KNOB CLEANUP, RECEIVE SWITCHES & ASSIGN 1/2 ROUTING
+    // Verified against Yamaha MX49/MX61 Data List (Pages 52, 58, 59, 60, 61, 63)
+    // =========================================================================
+
+    /**
+     * Sets System Control Number for Assign 1 (`00 00 2C <cc>`, Data List Page 58).
+     * Default is CC 16 (`0x10`) so Assign 1 never collides with CC 7 (Volume) or CC 10 (Pan).
+     */
+    fun setSystemAssign1ControlNumber(ccNumber: Int = DEFAULT_ASSIGN_1_CC): ByteArray {
+        return buildParamChange(
+            ADDR_HIGH_SYSTEM,
+            0x00.toByte(),
+            ADDR_LOW_SYSTEM_CC_ASSIGN_1,
+            ccNumber.coerceIn(0, 95).toByte()
+        )
+    }
+
+    /**
+     * Sets System Control Number for Assign 2 (`00 00 2D <cc>`, Data List Page 58).
+     * Default is CC 17 (`0x11`) so Assign 2 never collides with CC 7 (Volume) or CC 10 (Pan).
+     */
+    fun setSystemAssign2ControlNumber(ccNumber: Int = DEFAULT_ASSIGN_2_CC): ByteArray {
+        return buildParamChange(
+            ADDR_HIGH_SYSTEM,
+            0x00.toByte(),
+            ADDR_LOW_SYSTEM_CC_ASSIGN_2,
+            ccNumber.coerceIn(0, 95).toByte()
+        )
+    }
+
+    /**
+     * Sets Multi Common Pan Offset (`36 00 1F <pan>`, Data List Page 59). Center = 64 (`0x40`).
+     */
+    fun setMultiCommonPan(pan: Int = 64): ByteArray {
+        return buildParamChange(
+            ADDR_HIGH_MULTI_COMMON,
+            0x00.toByte(),
+            ADDR_LOW_COMMON_PAN,
+            pan.coerceIn(1, 127).toByte()
+        )
+    }
+
+    /**
+     * Sets Multi Common Assign Knob 1 Offset (`36 00 2C <val>`, Data List Page 59). Neutral = 64 (`0x40`).
+     */
+    fun setMultiCommonAssignKnob1(value: Int = 64): ByteArray {
+        return buildParamChange(
+            ADDR_HIGH_MULTI_COMMON,
+            0x00.toByte(),
+            ADDR_LOW_COMMON_ASSIGN_KNOB_1,
+            value.coerceIn(0, 127).toByte()
+        )
+    }
+
+    /**
+     * Sets Multi Common Assign Knob 2 Offset (`36 00 2D <val>`, Data List Page 59). Neutral = 64 (`0x40`).
+     */
+    fun setMultiCommonAssignKnob2(value: Int = 64): ByteArray {
+        return buildParamChange(
+            ADDR_HIGH_MULTI_COMMON,
+            0x00.toByte(),
+            ADDR_LOW_COMMON_ASSIGN_KNOB_2,
+            value.coerceIn(0, 127).toByte()
+        )
+    }
+
+    /**
+     * Sets Multi Common Volume (`36 00 38 <vol>`, Data List Page 59). Default = 127 (`0x7F`).
+     */
+    fun setMultiCommonVolume(volume: Int = 127): ByteArray {
+        return buildParamChange(
+            ADDR_HIGH_MULTI_COMMON,
+            0x00.toByte(),
+            ADDR_LOW_COMMON_VOLUME,
+            volume.coerceIn(0, 127).toByte()
+        )
+    }
+
+    /**
+     * Sets official MX49/MX61 Arpeggio Common Switch (`36 30 04 <00|01>`, Data List Page 60).
+     */
+    fun setMultiCommonArpSwitch(enabled: Boolean): ByteArray {
+        return buildParamChange(
+            ADDR_HIGH_MULTI_COMMON,
+            ADDR_MID_COMMON_TEMPO, // 0x30
+            ADDR_LOW_COMMON_ARP_SWITCH,
+            if (enabled) 0x01.toByte() else 0x00.toByte()
+        )
+    }
+
+    /**
+     * Cleans residual Multi Common Knob offsets (Pan, Cutoff, Resonance, Assign 1 & 2, Common Volume)
+     * and enforces standard System CC numbers for Assign 1 (CC 16) and Assign 2 (CC 17) so physical knobs
+     * never carry over coupled Pan/Volume functions from a previous Performance in the Edit Buffer.
+     */
+    fun createEditBufferKnobCleanMessages(): List<ByteArray> {
+        return listOf(
+            setSystemAssign1ControlNumber(DEFAULT_ASSIGN_1_CC),
+            setSystemAssign2ControlNumber(DEFAULT_ASSIGN_2_CC),
+            setMultiCommonPan(64),
+            buildParamChange(ADDR_HIGH_MULTI_COMMON, 0x00.toByte(), ADDR_LOW_COMMON_CUTOFF, 0x40.toByte()),
+            buildParamChange(ADDR_HIGH_MULTI_COMMON, 0x00.toByte(), ADDR_LOW_COMMON_RESONANCE, 0x40.toByte()),
+            setMultiCommonAssignKnob1(64),
+            setMultiCommonAssignKnob2(64),
+            setMultiCommonVolume(127),
+            setMultiCommonArpSwitch(false)
+        )
+    }
+
+    /**
+     * Official MX49/MX61 Multi Part Receive Switch Byte 1 (`37 pp 1F`, Data List Page 61).
+     * - bit 6 (0x40): Receive Pitch Bend
+     * - bit 5 (0x20): Receive Aftertouch
+     * - bit 4 (0x10): Receive Program Change
+     * - bit 3 (0x08): Receive Bank Select
+     * - bit 2 (0x04): Receive Control Change
+     * Default = 0x7C (all enabled).
+     */
+    fun setPartReceiveSwitch1(
+        partIndex: Int,
+        rcvPb: Boolean = true,
+        rcvAt: Boolean = true,
+        rcvPc: Boolean = true,
+        rcvBank: Boolean = true,
+        rcvCc: Boolean = true
+    ): ByteArray {
+        val clampedPart = partIndex.coerceIn(0, 15).toByte()
+        var mask = 0
+        if (rcvPb) mask = mask or 0x40
+        if (rcvAt) mask = mask or 0x20
+        if (rcvPc) mask = mask or 0x10
+        if (rcvBank) mask = mask or 0x08
+        if (rcvCc) mask = mask or 0x04
+        return buildParamChange(ADDR_HIGH_MULTI_PART, clampedPart, ADDR_LOW_PART_RCV_SWITCH_1, (mask and 0x7F).toByte())
+    }
+
+    /**
+     * Official MX49/MX61 Multi Part Receive Switch Byte 2 (`37 pp 20`, Data List Page 61).
+     * - bit 6 (0x40): Receive FC2
+     * - bit 5 (0x20): Receive FC1
+     * - bit 4 (0x10): reserved (0)
+     * - bit 3 (0x08): Receive Modulation Wheel (CC 1)
+     * - bit 2 (0x04): Receive Sustain / Sostenuto (CC 64 / CC 66)
+     * - bit 1 (0x02): Receive Pan (CC 10)
+     * - bit 0 (0x01): Receive Volume / Expression (CC 7 / CC 11)
+     * Default = 0x6F (all enabled).
+     */
+    fun setPartReceiveSwitch2(
+        partIndex: Int,
+        rcvVolExp: Boolean,
+        rcvPan: Boolean,
+        rcvSustain: Boolean,
+        rcvModulation: Boolean,
+        rcvFc1: Boolean = true,
+        rcvFc2: Boolean = true
+    ): ByteArray {
+        val clampedPart = partIndex.coerceIn(0, 15).toByte()
+        var mask = 0
+        if (rcvFc2) mask = mask or 0x40
+        if (rcvFc1) mask = mask or 0x20
+        if (rcvModulation) mask = mask or 0x08
+        if (rcvSustain) mask = mask or 0x04
+        if (rcvPan) mask = mask or 0x02
+        if (rcvVolExp) mask = mask or 0x01
+        return buildParamChange(ADDR_HIGH_MULTI_PART, clampedPart, ADDR_LOW_PART_RCV_SWITCH_2, (mask and 0x7F).toByte())
+    }
+
+    /**
+     * Official MX49/MX61 Multi Part Receive Switch Byte 3 (`37 pp 21`, Data List Page 61).
+     * - bit 6 (0x40): Receive Assignable Switch 2 (ASW2)
+     * - bit 5 (0x20): Receive Assignable Switch 1 (ASW1)
+     * - bit 4 (0x10): Receive Assignable Knob 2 (AKN2)
+     * - bit 3 (0x08): Receive Assignable Knob 1 (AKN1)
+     * - bit 2 (0x04): Receive Ribbon (RB)
+     * - bit 1 (0x02): Receive Breath Controller (BC)
+     * - bit 0 (0x01): Receive Foot Switch (FS)
+     * Default = 0x7F (all enabled).
+     */
+    fun setPartReceiveSwitch3(
+        partIndex: Int,
+        rcvAkn1: Boolean,
+        rcvAkn2: Boolean,
+        rcvFs: Boolean = true,
+        rcvBc: Boolean = true,
+        rcvRb: Boolean = true,
+        rcvAsw1: Boolean = true,
+        rcvAsw2: Boolean = true
+    ): ByteArray {
+        val clampedPart = partIndex.coerceIn(0, 15).toByte()
+        var mask = 0
+        if (rcvAsw2) mask = mask or 0x40
+        if (rcvAsw1) mask = mask or 0x20
+        if (rcvAkn2) mask = mask or 0x10
+        if (rcvAkn1) mask = mask or 0x08
+        if (rcvRb) mask = mask or 0x04
+        if (rcvBc) mask = mask or 0x02
+        if (rcvFs) mask = mask or 0x01
+        return buildParamChange(ADDR_HIGH_MULTI_PART, clampedPart, ADDR_LOW_PART_RCV_SWITCH_3, (mask and 0x7F).toByte())
+    }
+
+    /**
+     * Sets Multi Part Assignable Knob 1 Value (`37 pp 3C <val>`, Data List Page 61). Neutral = 64 (`0x40`).
+     */
+    fun setPartAssignKnob1Value(partIndex: Int, value: Int = 64): ByteArray {
+        val clampedPart = partIndex.coerceIn(0, 15).toByte()
+        return buildParamChange(ADDR_HIGH_MULTI_PART, clampedPart, ADDR_LOW_PART_ASSIGN_KNOB_1_VALUE, value.coerceIn(0, 127).toByte())
+    }
+
+    /**
+     * Sets Multi Part Assignable Knob 2 Value (`37 pp 3D <val>`, Data List Page 61). Neutral = 64 (`0x40`).
+     */
+    fun setPartAssignKnob2Value(partIndex: Int, value: Int = 64): ByteArray {
+        val clampedPart = partIndex.coerceIn(0, 15).toByte()
+        return buildParamChange(ADDR_HIGH_MULTI_PART, clampedPart, ADDR_LOW_PART_ASSIGN_KNOB_2_VALUE, value.coerceIn(0, 127).toByte())
+    }
+
+    /**
+     * Canonical rule for whether [part] should receive Expression Pedal (CC 11) / shared Volume (CC 7):
+     * - OFF for Part 1 (main Piano) and fixed Organs (preserving Rotary/Organ stability).
+     * - ON for intentional Layer parts (unless isolated by Assign 1/2 knob volume assignment).
+     */
+    fun shouldPartReceiveExpression(
+        part: MultiPartState,
+        common: MultiCommonState
+    ): Boolean {
+        if (part.partIndex == 0) return false
+        if (isOrganVoice(part.voice)) return false
+
+        val cat = part.voice.category.trim()
+        val subCat = part.voice.subCategory.trim()
+        val isPart2Layer = part.partIndex == 1 && (
+            common.part12Link ||
+                part.receiveChannel == 0 ||
+                part.isLayerSelected ||
+                cat.equals("STR", ignoreCase = true) ||
+                cat.equals("PAD", ignoreCase = true) ||
+                subCat.equals("Layer", ignoreCase = true)
+            )
+        return part.isLayerSelected || isPart2Layer
+    }
+
+    /**
+     * Resolves the official MX49/MX61 Receive Switch flags (`37 pp 20` & `37 pp 21`) for [part]
+     * given the full Performance parts list and Assign 1/2 knob assignments:
+     *
+     * - `rcvAssignKnob1`: When Assign 1 targets a specific Part (P1..P4 Volume), ON ONLY for that Part and OFF for all others.
+     *   When set to `VOICE_DEFAULT`, ON for all active parts.
+     * - `rcvAssignKnob2`: Same strict isolation for Assign 2.
+     * - `rcvPan`: On shared channels (e.g. multiple parts in Ch 1 Layer), ON only for Part 1 (or the first active part on that channel)
+     *   so turning Pan / CC 10 never bleeds onto layered parts; ON for parts owning an exclusive channel.
+     * - `rcvVolumeExpression`: OFF when the Part is explicitly controlled by Assign 1/2 on a shared channel so CC 7/11 never fights
+     *   with Assign 1/2 volume control; otherwise follows [shouldPartReceiveExpression].
+     */
+    fun resolvePartReceiveSwitches(
+        part: MultiPartState,
+        allParts: List<MultiPartState>,
+        common: MultiCommonState
+    ): PartReceiveSwitches {
+        val pIdx = part.partIndex.coerceIn(0, 15)
+        val rxCh = if (pIdx == 0 && (part.receiveChannel == 127 || part.receiveChannel !in 0..15)) 0 else part.receiveChannel
+        val isActive = rxCh in 0..15
+        val isSharedChannel = isActive && allParts.count { other ->
+            val otherRx = if (other.partIndex == 0 && (other.receiveChannel == 127 || other.receiveChannel !in 0..15)) 0 else other.receiveChannel
+            otherRx == rxCh
+        } > 1
+
+        val assign1Idx = common.assign1Target.targetPartIndex
+        val assign2Idx = common.assign2Target.targetPartIndex
+        val isTargetedByAssign = (assign1Idx == pIdx) || (assign2Idx == pIdx)
+
+        val rcvAkn1 = when {
+            assign1Idx != null -> pIdx == assign1Idx
+            else -> isActive
+        }
+        val rcvAkn2 = when {
+            assign2Idx != null -> pIdx == assign2Idx
+            else -> isActive
+        }
+        val rcvPan = when {
+            !isActive -> false
+            isSharedChannel -> pIdx == 0
+            else -> true
+        }
+        val rcvVolExp = when {
+            !isActive -> false
+            isTargetedByAssign && isSharedChannel -> false
+            else -> shouldPartReceiveExpression(part, common)
+        }
+
+        return PartReceiveSwitches(
+            rcvVolumeExpression = rcvVolExp,
+            rcvPan = rcvPan,
+            rcvSustain = isActive,
+            rcvModulation = part.isModulationEnabled,
+            rcvAssignKnob1 = rcvAkn1,
+            rcvAssignKnob2 = rcvAkn2
+        )
+    }
+
+    /**
+     * Builds the 3 official MX49/MX61 Receive Switch SysEx messages (`37 pp 1F`, `37 pp 20`, `37 pp 21`)
+     * for [part].
+     */
+    fun createPartReceiveSwitchMessages(
+        part: MultiPartState,
+        allParts: List<MultiPartState>,
+        common: MultiCommonState
+    ): List<ByteArray> {
+        val pIdx = part.partIndex.coerceIn(0, 15)
+        val sw = resolvePartReceiveSwitches(part, allParts, common)
+        return listOf(
+            setPartReceiveSwitch1(partIndex = pIdx),
+            setPartReceiveSwitch2(
+                partIndex = pIdx,
+                rcvVolExp = sw.rcvVolumeExpression,
+                rcvPan = sw.rcvPan,
+                rcvSustain = sw.rcvSustain,
+                rcvModulation = sw.rcvModulation
+            ),
+            setPartReceiveSwitch3(
+                partIndex = pIdx,
+                rcvAkn1 = sw.rcvAssignKnob1,
+                rcvAkn2 = sw.rcvAssignKnob2
+            )
+        )
+    }
+
+    /**
+     * Configures the Mixing Voice Edit Buffer Controller Set for a specific Part so that
+     * physical **Knob Assign 1** (`knobNumber == 1`, Controller Set 4) or **Knob Assign 2**
+     * (`knobNumber == 2`, Controller Set 5) controls the Part's output **Volume** (`Dest = 65` / `00 41`, Common).
+     *
+     * Verified against Official Yamaha MX49/MX61 Data List:
+     * 1. `0D 00 00 <pp>` — Part Set Control for Mix Voice (Page 58)
+     * 2. `40 06 <srcAddr> <08|09>` — Controller Set 4/5 Source = `AKN1 (0x08)` or `AKN2 (0x09)` (Page 63)
+     * 3. `40 06 <destAddr> 00 41` — Controller Set 4/5 Destination = `65: Volume` (Page 52 & 63)
+     * 4. `40 06 <depthAddr> <depth>` — Controller Set 4/5 Depth = `+63 (0x7F)` (Page 63)
+     *
+     * Preserves Controller Sets 1..3 & 6 untouched so Modulation Wheel (Organ Rotary Speaker / Vibrato) stays intact.
+     */
+    fun createAssignKnobPartVolumeControllerSetMessages(
+        partIndex: Int,
+        knobNumber: Int,
+        depth: Int = CTRL_DEPTH_MAX_POSITIVE.toInt()
+    ): List<ByteArray> {
+        val clampedPart = partIndex.coerceIn(0, 15).toByte()
+        val isKnob1 = knobNumber == 1
+        val depthAddr = if (isKnob1) ADDR_LOW_CTRL_SET_4_DEPTH else ADDR_LOW_CTRL_SET_5_DEPTH
+        val sourceAddr = if (isKnob1) ADDR_LOW_CTRL_SET_4_SOURCE else ADDR_LOW_CTRL_SET_5_SOURCE
+        val destAddr = if (isKnob1) ADDR_LOW_CTRL_SET_4_DEST else ADDR_LOW_CTRL_SET_5_DEST
+        val sourceCode = if (isKnob1) CTRL_SOURCE_AKN1 else CTRL_SOURCE_AKN2
+
+        return listOf(
+            buildParamChange(ADDR_HIGH_PART_SET_CONTROL, 0x00.toByte(), 0x00.toByte(), clampedPart),
+            buildParamChange(ADDR_HIGH_VOICE_COMMON, ADDR_MID_VOICE_CONTROLLER, sourceAddr, sourceCode),
+            buildMultiByteParamChange(
+                ADDR_HIGH_VOICE_COMMON,
+                ADDR_MID_VOICE_CONTROLLER,
+                destAddr,
+                byteArrayOf(CTRL_DEST_VOLUME_MSB, CTRL_DEST_VOLUME_LSB)
+            ),
+            buildParamChange(ADDR_HIGH_VOICE_COMMON, ADDR_MID_VOICE_CONTROLLER, depthAddr, depth.coerceIn(0, 127).toByte())
+        )
+    }
+
+    /**
+     * Clears Controller Set 4 (`knobNumber == 1`) or Controller Set 5 (`knobNumber == 2`) in the
+     * Mixing Voice Edit Buffer for [partIndex] (`Dest = 00 00 off`, `Depth = 0x40 neutral`),
+     * removing any previously bound Volume assignment without touching Sets 1..3 (MW / Rotary).
+     */
+    fun createClearAssignKnobControllerSetMessages(
+        partIndex: Int,
+        knobNumber: Int
+    ): List<ByteArray> {
+        val clampedPart = partIndex.coerceIn(0, 15).toByte()
+        val isKnob1 = knobNumber == 1
+        val depthAddr = if (isKnob1) ADDR_LOW_CTRL_SET_4_DEPTH else ADDR_LOW_CTRL_SET_5_DEPTH
+        val destAddr = if (isKnob1) ADDR_LOW_CTRL_SET_4_DEST else ADDR_LOW_CTRL_SET_5_DEST
+
+        return listOf(
+            buildParamChange(ADDR_HIGH_PART_SET_CONTROL, 0x00.toByte(), 0x00.toByte(), clampedPart),
+            buildParamChange(ADDR_HIGH_VOICE_COMMON, ADDR_MID_VOICE_CONTROLLER, depthAddr, CTRL_DEPTH_NEUTRAL),
+            buildMultiByteParamChange(
+                ADDR_HIGH_VOICE_COMMON,
+                ADDR_MID_VOICE_CONTROLLER,
+                destAddr,
+                byteArrayOf(CTRL_DEST_OFF_MSB, CTRL_DEST_OFF_LSB)
+            )
+        )
+    }
+
+    /**
+     * Builds the complete Assign 1 & 2 routing update sequence for live changes or post-Voice-Change sync:
+     * 1. Enforces System CC 16/17 (`00 00 2C/2D`) and resets Multi Common Assign 1/2 offsets (`36 00 2C/2D`).
+     * 2. Clears Controller Set 4/5 on any previously targeted Part that is no longer targeted.
+     * 3. Updates official Receive Switches (`37 pp 20` & `37 pp 21`) and neutral Assign Knob values (`37 pp 3C/3D`)
+     *    across all 16 parts to enforce strict per-part isolation on shared MIDI channels.
+     * 4. Configures Controller Set 4 (Assign 1 -> Volume) and/or Controller Set 5 (Assign 2 -> Volume)
+     *    on the newly targeted Part(s) in the Mixing Voice Edit Buffer.
+     */
+    fun createAssignKnobsRoutingMessages(
+        parts: List<MultiPartState>,
+        common: MultiCommonState,
+        clearedAssign1PartIndex: Int? = null,
+        clearedAssign2PartIndex: Int? = null
+    ): List<ByteArray> {
+        val msgs = mutableListOf<ByteArray>()
+        msgs.add(setSystemAssign1ControlNumber(DEFAULT_ASSIGN_1_CC))
+        msgs.add(setSystemAssign2ControlNumber(DEFAULT_ASSIGN_2_CC))
+        msgs.add(setMultiCommonAssignKnob1(64))
+        msgs.add(setMultiCommonAssignKnob2(64))
+
+        val target1 = common.assign1Target.targetPartIndex
+        val target2 = common.assign2Target.targetPartIndex
+
+        if (clearedAssign1PartIndex != null && clearedAssign1PartIndex != target1) {
+            msgs.addAll(createClearAssignKnobControllerSetMessages(clearedAssign1PartIndex, knobNumber = 1))
+        }
+        if (clearedAssign2PartIndex != null && clearedAssign2PartIndex != target2) {
+            msgs.addAll(createClearAssignKnobControllerSetMessages(clearedAssign2PartIndex, knobNumber = 2))
+        }
+
+        for (part in parts) {
+            val pIdx = part.partIndex.coerceIn(0, 15)
+            msgs.addAll(createPartReceiveSwitchMessages(part, parts, common))
+            msgs.add(setPartAssignKnob1Value(pIdx, 64))
+            msgs.add(setPartAssignKnob2Value(pIdx, 64))
+        }
+
+        if (target1 != null) {
+            msgs.addAll(createAssignKnobPartVolumeControllerSetMessages(target1, knobNumber = 1))
+        }
+        if (target2 != null) {
+            msgs.addAll(createAssignKnobPartVolumeControllerSetMessages(target2, knobNumber = 2))
+        }
+
+        return msgs
     }
 }
 

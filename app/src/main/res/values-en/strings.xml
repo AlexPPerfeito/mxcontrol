@@ -428,4 +428,18 @@
     <string name="save_keyboard_btn_sync_buffer">Send to Keyboard</string>
     <string name="save_keyboard_btn_close">Close</string>
     <string name="save_keyboard_not_connected_alert">Yamaha MX not connected. Connect via USB OTG cable or Bluetooth MIDI device to save to keyboard.</string>
+    <!-- Knobs Assign 1 & 2 (Layer Volumes P1-P4) -->
+    <string name="btn_assign_knobs_short">KNOBS</string>
+    <string name="btn_assign_knobs_configure">Configure Knobs</string>
+    <string name="dialog_assign_knobs_title">Assign 1 &amp; 2 Knobs (MX61)</string>
+    <string name="dialog_assign_knobs_subtitle">Map individual Layer part volumes (P1–P4) to the physical front-panel knobs</string>
+    <string name="assign_knob_1_label">ASSIGN 1 KNOB (CC 16)</string>
+    <string name="assign_knob_2_label">ASSIGN 2 KNOB (CC 17)</string>
+    <string name="assign_target_voice_default">Voice Default</string>
+    <string name="assign_target_part_volume_format">Part %1$d Volume</string>
+    <string name="assign_short_default">Default</string>
+    <string name="assign_short_part_format">P%1$d Vol</string>
+    <string name="dialog_assign_knobs_hint">On the MX61 panel, select [KNOB FUNCTION] LED 3 (Tone 3) to use Assign 1 &amp; Assign 2. Receive AKN1/AKN2 switches isolate only the target Part even in Ch 1 Layer, persisted in JSON and sent on Sync / [STORE].</string>
+    <string name="btn_assign_knobs_reset">Default</string>
+    <string name="save_keyboard_assign_summary_label">Assign 1 &amp; 2 Knobs:</string>
 </resources>

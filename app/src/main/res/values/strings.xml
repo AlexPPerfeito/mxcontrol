@@ -492,4 +492,19 @@
     <string name="save_keyboard_btn_sync_buffer">Enviar ao Teclado</string>
     <string name="save_keyboard_btn_close">Fechar</string>
     <string name="save_keyboard_not_connected_alert">Yamaha MX não conectado. Conecte o cabo USB OTG ou dispositivo Bluetooth MIDI para salvar no teclado.</string>
+
+    <!-- Knobs Assign 1 & 2 (Volume de Layers P1-P4) -->
+    <string name="btn_assign_knobs_short">KNOBS</string>
+    <string name="btn_assign_knobs_configure">Configurar Knobs</string>
+    <string name="dialog_assign_knobs_title">Knobs Assign 1 &amp; 2 (MX61)</string>
+    <string name="dialog_assign_knobs_subtitle">Atribua o controle de volume de camadas (P1–P4) nos Knobs físicos do painel</string>
+    <string name="assign_knob_1_label">KNOB ASSIGN 1 (CC 16)</string>
+    <string name="assign_knob_2_label">KNOB ASSIGN 2 (CC 17)</string>
+    <string name="assign_target_voice_default">Padrão do Timbre</string>
+    <string name="assign_target_part_volume_format">Volume Parte %1$d</string>
+    <string name="assign_short_default">Padrão</string>
+    <string name="assign_short_part_format">P%1$d Vol</string>
+    <string name="dialog_assign_knobs_hint">No painel do MX61, selecione [KNOB FUNCTION] no 3º LED (Tone 3) para usar Assign 1 e Assign 2. As chaves Receive AKN1/AKN2 isolam apenas a parte escolhida mesmo em Layer no Ch 1, sendo salvas no JSON e enviadas ao sincronizar / [STORE].</string>
+    <string name="btn_assign_knobs_reset">Padrão</string>
+    <string name="save_keyboard_assign_summary_label">Knobs Assign 1 &amp; 2:</string>
 </resources>

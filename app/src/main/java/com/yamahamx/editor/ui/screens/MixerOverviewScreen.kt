@@ -3,6 +3,7 @@ package com.yamahamx.editor.ui.screens
 import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -13,6 +14,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -23,9 +25,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yamahamx.editor.R
+import com.yamahamx.editor.data.model.AssignKnobTarget
 import com.yamahamx.editor.data.model.MultiPartState
 import com.yamahamx.editor.data.model.YamahaVoice
 import com.yamahamx.editor.data.repository.MidiLearnableParameter
@@ -59,6 +63,9 @@ fun MixerOverviewScreen(
     userVoices: List<YamahaVoice> = emptyList(),
     onRenameUserVoice: (Int, String) -> Unit = { _, _ -> },
     onStartMidiLearn: (MidiLearnableParameter, Int) -> Unit = { _, _ -> },
+    assign1Target: AssignKnobTarget = AssignKnobTarget.VOICE_DEFAULT,
+    assign2Target: AssignKnobTarget = AssignKnobTarget.VOICE_DEFAULT,
+    onOpenAssignKnobsDialog: () -> Unit = {},
     anySoloActive: Boolean = parts.any { it.isSolo },
     modifier: Modifier = Modifier
 ) {
@@ -124,7 +131,16 @@ fun MixerOverviewScreen(
                         color = Color.White,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    AssignKnobsQuickPill(
+                        assign1Target = assign1Target,
+                        assign2Target = assign2Target,
+                        compact = true,
+                        onClick = onOpenAssignKnobsDialog
                     )
                 }
             }
@@ -202,7 +218,16 @@ fun MixerOverviewScreen(
                         color = Color.White,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    AssignKnobsQuickPill(
+                        assign1Target = assign1Target,
+                        assign2Target = assign2Target,
+                        compact = false,
+                        onClick = onOpenAssignKnobsDialog
                     )
                 }
             }
@@ -263,6 +288,57 @@ fun MixerOverviewScreen(
                 onDismissRequest = {
                     selectedPartForVoiceDialog = null
                 }
+            )
+        }
+    }
+}
+
+@Composable
+private fun AssignKnobsQuickPill(
+    assign1Target: AssignKnobTarget,
+    assign2Target: AssignKnobTarget,
+    compact: Boolean,
+    onClick: () -> Unit
+) {
+    val hasCustomAssign = assign1Target != AssignKnobTarget.VOICE_DEFAULT ||
+        assign2Target != AssignKnobTarget.VOICE_DEFAULT
+    val badgeText = if (hasCustomAssign) {
+        val a1 = assign1Target.partNumber?.let { "AS1:P$it" } ?: "AS1:-"
+        val a2 = assign2Target.partNumber?.let { "AS2:P$it" } ?: "AS2:-"
+        "$a1 $a2"
+    } else {
+        stringResource(R.string.btn_assign_knobs_short)
+    }
+
+    Surface(
+        color = if (hasCustomAssign) YamahaGold.copy(alpha = 0.22f) else YamahaNavyLight.copy(alpha = 0.85f),
+        shape = RoundedCornerShape(6.dp),
+        border = androidx.compose.foundation.BorderStroke(
+            width = 1.dp,
+            color = if (hasCustomAssign) YamahaGold else YamahaCyan.copy(alpha = 0.55f)
+        ),
+        modifier = Modifier.clickable(onClick = onClick)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(
+                horizontal = if (compact) 6.dp else 8.dp,
+                vertical = if (compact) 2.dp else 4.dp
+            )
+        ) {
+            Icon(
+                imageVector = Icons.Default.Tune,
+                contentDescription = stringResource(R.string.dialog_assign_knobs_title),
+                tint = if (hasCustomAssign) YamahaGold else YamahaCyan,
+                modifier = Modifier.size(if (compact) 11.dp else 13.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = badgeText,
+                color = if (hasCustomAssign) YamahaGold else YamahaCyan,
+                fontSize = if (compact) 9.5.sp else 10.5.sp,
+                fontWeight = FontWeight.Black,
+                maxLines = 1
             )
         }
     }

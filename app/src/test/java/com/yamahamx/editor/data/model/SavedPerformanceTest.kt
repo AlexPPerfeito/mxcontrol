@@ -184,4 +184,33 @@ class SavedPerformanceTest {
         val deserialized = SavedPart.fromJson(json)
         assertEquals(0, deserialized.receiveChannel)
     }
+
+    @Test
+    fun testAssign1And2TargetsJsonRoundtripAndLegacyFallback() {
+        val parts = List(16) { idx -> MultiPartState(partIndex = idx) }
+        val state = PerformanceState(
+            parts = parts,
+            common = MultiCommonState(
+                performanceName = "Worship Layer",
+                assign1Target = AssignKnobTarget.PART_3_VOLUME,
+                assign2Target = AssignKnobTarget.PART_4_VOLUME
+            )
+        )
+
+        val saved = SavedPerformance.fromState(name = "Worship Layer", categoryTag = "Igreja", state = state)
+        assertEquals(AssignKnobTarget.PART_3_VOLUME, saved.assign1Target)
+        assertEquals(AssignKnobTarget.PART_4_VOLUME, saved.assign2Target)
+
+        val json = saved.toJson()
+        val restored = SavedPerformance.fromJson(json)
+        assertEquals(AssignKnobTarget.PART_3_VOLUME, restored.assign1Target)
+        assertEquals(AssignKnobTarget.PART_4_VOLUME, restored.assign2Target)
+
+        // Legacy JSON without assign1Target / assign2Target keys must safely default to VOICE_DEFAULT
+        json.remove("assign1Target")
+        json.remove("assign2Target")
+        val legacyRestored = SavedPerformance.fromJson(json)
+        assertEquals(AssignKnobTarget.VOICE_DEFAULT, legacyRestored.assign1Target)
+        assertEquals(AssignKnobTarget.VOICE_DEFAULT, legacyRestored.assign2Target)
+    }
 }

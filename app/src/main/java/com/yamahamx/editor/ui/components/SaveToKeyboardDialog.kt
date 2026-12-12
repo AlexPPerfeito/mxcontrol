@@ -25,6 +25,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -32,6 +33,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.yamahamx.editor.R
 import com.yamahamx.editor.data.midi.SaveToHardwareState
 import com.yamahamx.editor.data.midi.YamahaMxSysExStorage
+import com.yamahamx.editor.data.model.AssignKnobTarget
 import com.yamahamx.editor.ui.theme.*
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -40,6 +42,9 @@ fun SaveToKeyboardDialog(
     initialPerformanceName: String,
     isConnected: Boolean,
     saveState: SaveToHardwareState,
+    assign1Target: AssignKnobTarget = AssignKnobTarget.VOICE_DEFAULT,
+    assign2Target: AssignKnobTarget = AssignKnobTarget.VOICE_DEFAULT,
+    onConfigureAssignKnobs: (() -> Unit)? = null,
     onSyncEditBuffer: (name: String) -> Unit,
     onResetState: () -> Unit,
     onDismiss: () -> Unit
@@ -83,9 +88,10 @@ fun SaveToKeyboardDialog(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
+                        modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -99,28 +105,38 @@ fun SaveToKeyboardDialog(
                                 text = "MX",
                                 color = Color.Black,
                                 fontWeight = FontWeight.Black,
-                                fontSize = 11.sp
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                         Text(
                             text = stringResource(R.string.dialog_save_keyboard_title),
                             color = Color.White,
                             fontWeight = FontWeight.Bold,
-                            fontSize = if (isLandscape) 17.sp else 19.sp
+                            fontSize = if (isLandscape) 17.sp else 18.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
                     }
 
                     Surface(
                         color = if (isConnected) SynthGreen.copy(alpha = 0.15f) else SynthRed.copy(alpha = 0.15f),
                         shape = RoundedCornerShape(6.dp),
-                        border = BorderStroke(1.dp, if (isConnected) SynthGreen else SynthRed)
+                        border = BorderStroke(1.dp, if (isConnected) SynthGreen else SynthRed),
+                        modifier = Modifier.wrapContentWidth()
                     ) {
                         Text(
                             text = if (isConnected) stringResource(R.string.connected) else stringResource(R.string.disconnected),
                             color = if (isConnected) SynthGreen else SynthRed,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier
+                                .wrapContentWidth()
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
                 }
@@ -217,6 +233,71 @@ fun SaveToKeyboardDialog(
 
                     // LCD Display Style Preview
                     LcdDisplayPreview(sanitizedName = sanitizedName)
+
+                    if (onConfigureAssignKnobs != null) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        val as1Label = assign1Target.partNumber?.let {
+                            stringResource(R.string.assign_short_part_format, it)
+                        } ?: stringResource(R.string.assign_short_default)
+                        val as2Label = assign2Target.partNumber?.let {
+                            stringResource(R.string.assign_short_part_format, it)
+                        } ?: stringResource(R.string.assign_short_default)
+                        val hasCustomAssign = assign1Target != AssignKnobTarget.VOICE_DEFAULT ||
+                            assign2Target != AssignKnobTarget.VOICE_DEFAULT
+
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFF141B2B)),
+                            border = BorderStroke(
+                                1.dp,
+                                if (hasCustomAssign) YamahaGold.copy(alpha = 0.6f) else SynthCardBorder
+                            ),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = stringResource(R.string.save_keyboard_assign_summary_label),
+                                        color = SynthMutedGray,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "AS1: $as1Label  •  AS2: $as2Label",
+                                        color = if (hasCustomAssign) YamahaGold else Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = onConfigureAssignKnobs,
+                                    border = BorderStroke(1.dp, YamahaCyan.copy(alpha = 0.6f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = YamahaCyan),
+                                    shape = RoundedCornerShape(6.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    modifier = Modifier.height(30.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Tune,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = stringResource(R.string.btn_assign_knobs_short),
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
 
                     Spacer(modifier = Modifier.height(14.dp))
 

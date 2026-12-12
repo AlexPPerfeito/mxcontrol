@@ -1,5 +1,6 @@
 package com.yamahamx.editor.data.midi
 
+import com.yamahamx.editor.data.model.AssignKnobTarget
 import com.yamahamx.editor.data.model.MultiCommonState
 import com.yamahamx.editor.data.model.MultiPartState
 import com.yamahamx.editor.data.model.PerformanceState
@@ -110,8 +111,8 @@ class YamahaMxSysExStorageTest {
 
         val messages = YamahaMxSysExStorage.buildFullPerformanceEditBufferMessages(state, "Praise St")
 
-        // In Mode A, we send 20 name SysEx messages (10 for 0x30, 10 for 0x36) + standard performance sync + Arp/Hold/Sustain cleanup.
-        assertTrue("Message count should be between 250 and 650, was: ${messages.size}", messages.size in 250..650)
+        // In Mode A, we send 20 name SysEx messages (10 for 0x30, 10 for 0x36) + standard performance sync + Receive Switches/Knob cleanup + Arp/Hold/Sustain cleanup.
+        assertTrue("Message count should be between 250 and 750, was: ${messages.size}", messages.size in 250..750)
 
         // Verify all messages are non-empty
         for (msg in messages) {
@@ -351,5 +352,93 @@ class YamahaMxSysExStorageTest {
         assertTrue(messages.any { it.contentEquals(YamahaSysExEncoder.setPartSustainReceiveSwitch(0, true)) })
         assertTrue(messages.any { it.contentEquals(YamahaSysExEncoder.setPartSustainReceiveSwitch(1, true)) })
         assertTrue(messages.any { it.contentEquals(YamahaSysExEncoder.setPartSustainReceiveSwitch(15, false)) })
+    }
+
+    @Test
+    fun testAssign1And2LayerVolumeIsolationAndEditBufferCleanupBeforeStore() {
+        val piano = YamahaVoice(1, "CncrtGrand", "AP", "A.Piano", 63, 0, 0)
+        val strings = YamahaVoice(100, "Real Strings", "STR", "Ens", 63, 1, 10)
+        val pad = YamahaVoice(200, "Warm Pad", "PAD", "Syn", 63, 2, 20)
+        val brass = YamahaVoice(300, "Power Brass", "BRS", "Ens", 63, 3, 30)
+
+        // All 4 parts layered on Ch 1 (receiveChannel = 0)
+        val parts = (0..15).map { idx ->
+            when (idx) {
+                0 -> MultiPartState(partIndex = 0, voice = piano, receiveChannel = 0, isLayerSelected = false)
+                1 -> MultiPartState(partIndex = 1, voice = strings, receiveChannel = 0, isLayerSelected = true)
+                2 -> MultiPartState(partIndex = 2, voice = pad, receiveChannel = 0, isLayerSelected = true)
+                3 -> MultiPartState(partIndex = 3, voice = brass, receiveChannel = 0, isLayerSelected = true)
+                else -> MultiPartState(partIndex = idx, receiveChannel = idx)
+            }
+        }
+        val common = MultiCommonState(
+            performanceName = "4LayerLive",
+            assign1Target = AssignKnobTarget.PART_3_VOLUME,
+            assign2Target = AssignKnobTarget.PART_4_VOLUME
+        )
+        val state = PerformanceState(parts = parts, common = common)
+        val messages = YamahaMxSysExStorage.buildFullPerformanceEditBufferMessages(state, "4LayerLive")
+
+        // 1. Clean Multi Common Pan=64, Assign1/2=64, Volume=127 & System Assign CC 16/17
+        assertTrue(messages.any { it.contentEquals(YamahaSysExEncoder.setSystemAssign1ControlNumber(16)) })
+        assertTrue(messages.any { it.contentEquals(YamahaSysExEncoder.setSystemAssign2ControlNumber(17)) })
+        assertTrue(messages.any { it.contentEquals(YamahaSysExEncoder.setMultiCommonPan(64)) })
+        assertTrue(messages.any { it.contentEquals(YamahaSysExEncoder.setMultiCommonAssignKnob1(64)) })
+        assertTrue(messages.any { it.contentEquals(YamahaSysExEncoder.setMultiCommonAssignKnob2(64)) })
+
+        // 2. Receive Switch 1 (37 pp 1F = 0x7C) enabled for all 4 parts so P4 is NEVER locked/stuck
+        for (p in 0..3) {
+            assertTrue(
+                "Part ${p + 1} must have Receive Switch 1 = 0x7C (CC enabled)",
+                messages.any { it.contentEquals(YamahaSysExEncoder.setPartReceiveSwitch1(p)) }
+            )
+        }
+
+        // 3. Receive Switch 2 (37 pp 20): secondary shared Ch 1 layers (P2, P3, P4) have Receive Pan OFF (no Pan bleed);
+        //    P3 & P4 (targeted by Assign 1 & 2) also have Receive Vol/Exp OFF so CC 7/11 does not fight with Assign 1/2
+        assertTrue(
+            "P1 (Ch 1 primary) keeps Pan ON, Vol/Exp OFF -> 0x6E",
+            messages.any { it.contentEquals(YamahaSysExEncoder.setPartReceiveSwitch2(0, rcvVolExp = false, rcvPan = true, rcvSustain = true, rcvModulation = true)) }
+        )
+        assertTrue(
+            "P2 (Ch 1 Layer Strings) has Vol/Exp ON (Expression pedal), Pan OFF -> 0x6D",
+            messages.any { it.contentEquals(YamahaSysExEncoder.setPartReceiveSwitch2(1, rcvVolExp = true, rcvPan = false, rcvSustain = true, rcvModulation = true)) }
+        )
+        assertTrue(
+            "P3 (Ch 1 Layer targeted by Assign 1) has Vol/Exp OFF and Pan OFF -> 0x6C",
+            messages.any { it.contentEquals(YamahaSysExEncoder.setPartReceiveSwitch2(2, rcvVolExp = false, rcvPan = false, rcvSustain = true, rcvModulation = true)) }
+        )
+        assertTrue(
+            "P4 (Ch 1 Layer targeted by Assign 2) has Vol/Exp OFF and Pan OFF -> 0x6C",
+            messages.any { it.contentEquals(YamahaSysExEncoder.setPartReceiveSwitch2(3, rcvVolExp = false, rcvPan = false, rcvSustain = true, rcvModulation = true)) }
+        )
+
+        // 4. Receive Switch 3 (37 pp 21): STRICT AKN1/AKN2 isolation!
+        //    ONLY Part 3 has AKN1=ON (0x6F); ONLY Part 4 has AKN2=ON (0x77); P1 & P2 have BOTH OFF (0x67)
+        assertTrue(messages.any { it.contentEquals(YamahaSysExEncoder.setPartReceiveSwitch3(0, rcvAkn1 = false, rcvAkn2 = false)) })
+        assertTrue(messages.any { it.contentEquals(YamahaSysExEncoder.setPartReceiveSwitch3(1, rcvAkn1 = false, rcvAkn2 = false)) })
+        assertTrue(messages.any { it.contentEquals(YamahaSysExEncoder.setPartReceiveSwitch3(2, rcvAkn1 = true, rcvAkn2 = false)) })
+        assertTrue(messages.any { it.contentEquals(YamahaSysExEncoder.setPartReceiveSwitch3(3, rcvAkn1 = false, rcvAkn2 = true)) })
+
+        // 5. Mixing Voice Controller Set 4 (P3 -> Volume) & Set 5 (P4 -> Volume) MUST be sent AFTER all Voice Changes
+        val lastVoiceChangeIdx = messages.indexOfLast {
+            it.size == 10 && it[0] == 0xF0.toByte() && it[5] == 0x37.toByte() && it[7] == YamahaSysExEncoder.ADDR_LOW_PART_PROGRAM_NUMBER
+        }
+        val p3SelectIdx = messages.indexOfLast {
+            it.contentEquals(byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x0D, 0x00, 0x00, 0x02, 0xF7.toByte()))
+        }
+        val p4SelectIdx = messages.indexOfLast {
+            it.contentEquals(byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x0D, 0x00, 0x00, 0x03, 0xF7.toByte()))
+        }
+        assertTrue("Part 3 Assign 1 Controller Set must be applied AFTER Voice Changes", p3SelectIdx > lastVoiceChangeIdx)
+        assertTrue("Part 4 Assign 2 Controller Set must be applied AFTER Voice Changes", p4SelectIdx > lastVoiceChangeIdx)
+        assertTrue(
+            "Controller Set 4 Dest = Volume (00 41) must be present",
+            messages.any { it.contentEquals(byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x40, 0x06, 0x0E, 0x00, 0x41, 0xF7.toByte())) }
+        )
+        assertTrue(
+            "Controller Set 5 Dest = Volume (00 41) must be present",
+            messages.any { it.contentEquals(byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x40, 0x06, 0x12, 0x00, 0x41, 0xF7.toByte())) }
+        )
     }
 }

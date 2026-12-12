@@ -41,6 +41,7 @@ import com.yamahamx.editor.R
 import com.yamahamx.editor.data.model.MidiDeviceInfoWrapper
 import com.yamahamx.editor.data.model.PerformanceState
 import com.yamahamx.editor.data.model.YamahaVoice
+import com.yamahamx.editor.ui.components.AssignKnobsDialog
 import com.yamahamx.editor.ui.components.ConnectionHeader
 import com.yamahamx.editor.ui.components.MidiLearnDialog
 import com.yamahamx.editor.ui.components.ReviewPromptDialog
@@ -118,12 +119,13 @@ fun PerformanceScreen(
     var showResetDialog by remember { mutableStateOf(false) }
     var showSaveDialog by remember { mutableStateOf(false) }
     var showSaveToKeyboardDialog by remember { mutableStateOf(false) }
+    var showAssignKnobsDialog by remember { mutableStateOf(false) }
     var showReviewPromptDialog by remember { mutableStateOf(false) }
 
     val showUpgradeDialog by viewModel.showUpgradeDialog.collectAsState()
     val showStartupPaywallDialog by viewModel.showStartupPaywallDialog.collectAsState()
 
-    val isAnyModalOpen = showResetDialog || showSaveDialog || showSaveToKeyboardDialog || isMidiLearnActive ||
+    val isAnyModalOpen = showResetDialog || showSaveDialog || showSaveToKeyboardDialog || showAssignKnobsDialog || isMidiLearnActive ||
         showUpgradeDialog || (showStartupPaywallDialog && !isProUser)
 
     LaunchedEffect(Unit) {
@@ -383,6 +385,19 @@ fun PerformanceScreen(
                     }
 
                     Spacer(modifier = Modifier.width(4.dp))
+
+                    IconButton(
+                        onClick = { showAssignKnobsDialog = true },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        val hasCustomAssign = state.common.assign1Target != com.yamahamx.editor.data.model.AssignKnobTarget.VOICE_DEFAULT ||
+                            state.common.assign2Target != com.yamahamx.editor.data.model.AssignKnobTarget.VOICE_DEFAULT
+                        Icon(
+                            Icons.Default.Tune,
+                            contentDescription = stringResource(R.string.dialog_assign_knobs_title),
+                            tint = if (hasCustomAssign) YamahaGold else YamahaCyan
+                        )
+                    }
 
                     IconButton(
                         onClick = { showResetDialog = true },
@@ -664,7 +679,10 @@ fun PerformanceScreen(
                                 } else {
                                     viewModel.startMidiLearn(param, partIdx)
                                 }
-                            }
+                            },
+                            assign1Target = state.common.assign1Target,
+                            assign2Target = state.common.assign2Target,
+                            onOpenAssignKnobsDialog = { showAssignKnobsDialog = true }
                         )
                     }
                     ViewMode.SETLIST -> {
@@ -792,6 +810,9 @@ fun PerformanceScreen(
             initialPerformanceName = state.common.performanceName,
             isConnected = state.isConnected,
             saveState = saveToHardwareState,
+            assign1Target = state.common.assign1Target,
+            assign2Target = state.common.assign2Target,
+            onConfigureAssignKnobs = { showAssignKnobsDialog = true },
             onSyncEditBuffer = { name ->
                 viewModel.syncFullPerformanceToEditBuffer(name)
             },
@@ -802,6 +823,19 @@ fun PerformanceScreen(
                 showSaveToKeyboardDialog = false
                 viewModel.resetSaveToHardwareState()
             }
+        )
+    }
+
+    // Knobs Assign 1 & 2 Modal Dialog (Layer Volumes P1–P4)
+    if (showAssignKnobsDialog) {
+        AssignKnobsDialog(
+            assign1Target = state.common.assign1Target,
+            assign2Target = state.common.assign2Target,
+            parts = state.parts,
+            onAssign1Selected = { target -> viewModel.setAssign1Target(target) },
+            onAssign2Selected = { target -> viewModel.setAssign2Target(target) },
+            onResetDefault = { viewModel.resetAssignKnobsToDefault() },
+            onDismiss = { showAssignKnobsDialog = false }
         )
     }
 }

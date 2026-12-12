@@ -156,7 +156,7 @@ object YamahaMxSysExStorage {
         val batchMessages = mutableListOf<ByteArray>()
         val enabledInsertParts = YamahaSysExEncoder.resolveInsertionEnabledParts(state.parts)
 
-        // 1. Part 1-2 Link status, Keyboard Mode & Split Point
+        // 1. Part 1-2 Link status, Keyboard Mode, Split Point & Clean Multi Common / System Knob Offsets
         batchMessages.add(YamahaSysExEncoder.setPart12Link(state.common.part12Link))
         val p1 = state.parts.getOrNull(0)
         val p2 = state.parts.getOrNull(1)
@@ -165,6 +165,7 @@ object YamahaMxSysExStorage {
         batchMessages.add(YamahaSysExEncoder.setKeyboardMode(kbMode))
         val splitNote = (p1?.noteLimitHigh ?: 60).coerceIn(1, 127)
         batchMessages.add(YamahaSysExEncoder.setSplitPoint(splitNote))
+        batchMessages.addAll(YamahaSysExEncoder.createEditBufferKnobCleanMessages())
 
         // 2. Master 5-Band EQ Gains
         state.common.masterEqGains.forEachIndexed { bandIdx, gain ->
@@ -243,11 +244,14 @@ object YamahaMxSysExStorage {
                 batchMessages.add(YamahaSysExEncoder.createControlChangeMessage(rxCh, 72, part.release))
             }
 
-            // Expression Pedal (CC 11) Isolation: OFF for Part 1 & fixed Organs; ON for intentional Layer parts
-            val rcvExpr = pIdx != 0 &&
-                !YamahaSysExEncoder.isOrganVoice(part.voice) &&
-                (part.isLayerSelected || (pIdx == 1 && (state.common.part12Link || rxCh == 0)))
-            batchMessages.add(YamahaSysExEncoder.setPartExpressionReceiveSwitch(pIdx, rcvExpr))
+            // Official MX49/MX61 Receive Switches (37 pp 1F / 20 / 21) & neutral Assign Knob 1/2 values (37 pp 3C / 3D)
+            val resolvedSwitches = YamahaSysExEncoder.resolvePartReceiveSwitches(part, state.parts, state.common)
+            batchMessages.addAll(YamahaSysExEncoder.createPartReceiveSwitchMessages(part, state.parts, state.common))
+            batchMessages.add(YamahaSysExEncoder.setPartAssignKnob1Value(pIdx, 64))
+            batchMessages.add(YamahaSysExEncoder.setPartAssignKnob2Value(pIdx, 64))
+
+            // Expression Pedal (CC 11) Isolation (legacy compatibility 37 pp 3B)
+            batchMessages.add(YamahaSysExEncoder.setPartExpressionReceiveSwitch(pIdx, resolvedSwitches.rcvVolumeExpression))
 
             // Insertion Effect / Compressor Parameters & Type:
             // Preserve native Voice Insertion Effects (e.g. Organ VCM Rotary Speaker) — NEVER force InsSw OFF!
@@ -267,6 +271,15 @@ object YamahaMxSysExStorage {
 
         // 4. Multi Common Insertion Part Switch (bitmask for Parts 1..16, max 4 parts — preserves Organ Rotary & Compressor)
         batchMessages.add(YamahaSysExEncoder.createInsertionPartSwitchMessage(enabledInsertParts))
+
+        // 4b. AFTER all Voice Changes: apply explicit Assign 1 & Assign 2 -> Part Volume Controller Sets
+        //     in the Mixing Voice Edit Buffer (0D 00 00 <pp> + 40 06 xx) so they are never overwritten by Voice load.
+        state.common.assign1Target.targetPartIndex?.let { targetPart ->
+            batchMessages.addAll(YamahaSysExEncoder.createAssignKnobPartVolumeControllerSetMessages(targetPart, knobNumber = 1))
+        }
+        state.common.assign2Target.targetPartIndex?.let { targetPart ->
+            batchMessages.addAll(YamahaSysExEncoder.createAssignKnobPartVolumeControllerSetMessages(targetPart, knobNumber = 2))
+        }
 
         // 5. AFTER all Voice Changes: turn OFF Common Arp Switch/Hold and melodic Parts Arp Switch/Hold
         //    so Voice-linked Arp settings ("Param with Voice") cannot leave Arp or Arp Hold ON in the Edit Buffer.

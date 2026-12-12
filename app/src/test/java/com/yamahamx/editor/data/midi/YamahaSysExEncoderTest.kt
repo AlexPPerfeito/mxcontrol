@@ -599,4 +599,154 @@ class YamahaSysExEncoderTest {
         org.junit.Assert.assertFalse(msgs.any { it.size >= 3 && (it[1].toInt() and 0x7F) == 121 })
         org.junit.Assert.assertFalse(msgs.any { it.size >= 3 && (it[1].toInt() and 0x7F) == 1 })
     }
+
+    @Test
+    fun testEditBufferKnobCleanMessagesSysEx() {
+        val msgs = YamahaSysExEncoder.createEditBufferKnobCleanMessages()
+        // System Assign 1 = CC 16 (00 00 2C 10), System Assign 2 = CC 17 (00 00 2D 11)
+        org.junit.Assert.assertTrue(
+            msgs.any { it.contentEquals(byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x00, 0x00, 0x2C, 0x10, 0xF7.toByte())) }
+        )
+        org.junit.Assert.assertTrue(
+            msgs.any { it.contentEquals(byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x00, 0x00, 0x2D, 0x11, 0xF7.toByte())) }
+        )
+        // Multi Common Pan = Center 64 (36 00 1F 40)
+        org.junit.Assert.assertTrue(
+            msgs.any { it.contentEquals(byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x36, 0x00, 0x1F, 0x40, 0xF7.toByte())) }
+        )
+        // Multi Common Assign Knob 1 = 0 (36 00 2C 40) & Assign Knob 2 = 0 (36 00 2D 40)
+        org.junit.Assert.assertTrue(
+            msgs.any { it.contentEquals(byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x36, 0x00, 0x2C, 0x40, 0xF7.toByte())) }
+        )
+        org.junit.Assert.assertTrue(
+            msgs.any { it.contentEquals(byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x36, 0x00, 0x2D, 0x40, 0xF7.toByte())) }
+        )
+        // Multi Common Volume = 127 (36 00 38 7F) & Official MX61 ARP Common Switch = OFF (36 30 04 00)
+        org.junit.Assert.assertTrue(
+            msgs.any { it.contentEquals(byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x36, 0x00, 0x38, 0x7F, 0xF7.toByte())) }
+        )
+        org.junit.Assert.assertTrue(
+            msgs.any { it.contentEquals(byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x36, 0x30, 0x04, 0x00, 0xF7.toByte())) }
+        )
+    }
+
+    @Test
+    fun testOfficialMx61PartReceiveSwitchesBitmasks() {
+        // 37 pp 1F: Default all ON = 0x7C (bit6=PB, bit5=AT, bit4=PC, bit3=Bank, bit2=CC)
+        assertArrayEquals(
+            byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x37, 0x03, 0x1F, 0x7C, 0xF7.toByte()),
+            YamahaSysExEncoder.setPartReceiveSwitch1(3)
+        )
+
+        // 37 pp 20: Default all ON = 0x6F (FC2=0x40, FC1=0x20, MW=0x08, Sus=0x04, Pan=0x02, Vol/Exp=0x01)
+        assertArrayEquals(
+            byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x37, 0x00, 0x20, 0x6F, 0xF7.toByte()),
+            YamahaSysExEncoder.setPartReceiveSwitch2(
+                partIndex = 0,
+                rcvVolExp = true,
+                rcvPan = true,
+                rcvSustain = true,
+                rcvModulation = true
+            )
+        )
+
+        // 37 pp 20: Vol/Exp=OFF, Pan=OFF, Sus=ON, MW=ON, FC1/FC2=ON -> 0x6C
+        assertArrayEquals(
+            byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x37, 0x02, 0x20, 0x6C, 0xF7.toByte()),
+            YamahaSysExEncoder.setPartReceiveSwitch2(
+                partIndex = 2,
+                rcvVolExp = false,
+                rcvPan = false,
+                rcvSustain = true,
+                rcvModulation = true
+            )
+        )
+
+        // 37 pp 21: Default all ON = 0x7F; Only AKN1 ON (AKN2 OFF) = 0x6F; Only AKN2 ON (AKN1 OFF) = 0x77; Both OFF = 0x67
+        assertArrayEquals(
+            byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x37, 0x02, 0x21, 0x6F, 0xF7.toByte()),
+            YamahaSysExEncoder.setPartReceiveSwitch3(partIndex = 2, rcvAkn1 = true, rcvAkn2 = false)
+        )
+        assertArrayEquals(
+            byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x37, 0x03, 0x21, 0x77, 0xF7.toByte()),
+            YamahaSysExEncoder.setPartReceiveSwitch3(partIndex = 3, rcvAkn1 = false, rcvAkn2 = true)
+        )
+        assertArrayEquals(
+            byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x37, 0x01, 0x21, 0x67, 0xF7.toByte()),
+            YamahaSysExEncoder.setPartReceiveSwitch3(partIndex = 1, rcvAkn1 = false, rcvAkn2 = false)
+        )
+
+        // 37 pp 3C / 3D: Part Assignable Knob 1 & 2 Values neutral 0x40
+        assertArrayEquals(
+            byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x37, 0x02, 0x3C, 0x40, 0xF7.toByte()),
+            YamahaSysExEncoder.setPartAssignKnob1Value(2, 64)
+        )
+        assertArrayEquals(
+            byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x37, 0x03, 0x3D, 0x40, 0xF7.toByte()),
+            YamahaSysExEncoder.setPartAssignKnob2Value(3, 64)
+        )
+    }
+
+    @Test
+    fun testAssignKnobControllerSetPartVolumeSysEx() {
+        // Assign 1 -> Part 3 (index 2) Volume (Controller Set 4: Source 0x08 AKN1, Dest 00 41 Volume, Depth 0x7F +63)
+        val as1Msgs = YamahaSysExEncoder.createAssignKnobPartVolumeControllerSetMessages(partIndex = 2, knobNumber = 1)
+        assertEquals(4, as1Msgs.size)
+        // 0D 00 00 02 (Select Part 3 Mixing Voice)
+        assertArrayEquals(
+            byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x0D, 0x00, 0x00, 0x02, 0xF7.toByte()),
+            as1Msgs[0]
+        )
+        // 40 06 0D 08 (Ctrl Set 4 Source = AKN1)
+        assertArrayEquals(
+            byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x40, 0x06, 0x0D, 0x08, 0xF7.toByte()),
+            as1Msgs[1]
+        )
+        // 40 06 0E 00 41 (Ctrl Set 4 Destination = 65 Volume)
+        assertArrayEquals(
+            byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x40, 0x06, 0x0E, 0x00, 0x41, 0xF7.toByte()),
+            as1Msgs[2]
+        )
+        // 40 06 0C 7F (Ctrl Set 4 Depth = +63)
+        assertArrayEquals(
+            byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x40, 0x06, 0x0C, 0x7F, 0xF7.toByte()),
+            as1Msgs[3]
+        )
+
+        // Assign 2 -> Part 4 (index 3) Volume (Controller Set 5: Source 0x09 AKN2, Dest 00 41 Volume, Depth 0x7F +63)
+        val as2Msgs = YamahaSysExEncoder.createAssignKnobPartVolumeControllerSetMessages(partIndex = 3, knobNumber = 2)
+        assertEquals(4, as2Msgs.size)
+        assertArrayEquals(
+            byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x0D, 0x00, 0x00, 0x03, 0xF7.toByte()),
+            as2Msgs[0]
+        )
+        assertArrayEquals(
+            byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x40, 0x06, 0x11, 0x09, 0xF7.toByte()),
+            as2Msgs[1]
+        )
+        assertArrayEquals(
+            byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x40, 0x06, 0x12, 0x00, 0x41, 0xF7.toByte()),
+            as2Msgs[2]
+        )
+        assertArrayEquals(
+            byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x40, 0x06, 0x10, 0x7F, 0xF7.toByte()),
+            as2Msgs[3]
+        )
+
+        // Clearing Controller Set 4 on Part 2 (index 1)
+        val clearMsgs = YamahaSysExEncoder.createClearAssignKnobControllerSetMessages(partIndex = 1, knobNumber = 1)
+        assertEquals(3, clearMsgs.size)
+        assertArrayEquals(
+            byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x0D, 0x00, 0x00, 0x01, 0xF7.toByte()),
+            clearMsgs[0]
+        )
+        assertArrayEquals(
+            byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x40, 0x06, 0x0C, 0x40, 0xF7.toByte()),
+            clearMsgs[1]
+        )
+        assertArrayEquals(
+            byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x40, 0x06, 0x0E, 0x00, 0x00, 0xF7.toByte()),
+            clearMsgs[2]
+        )
+    }
 }
