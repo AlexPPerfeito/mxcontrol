@@ -2,8 +2,35 @@ package com.yamahamx.editor.data.midi
 
 import com.yamahamx.editor.data.model.MultiPartState
 import com.yamahamx.editor.data.model.PerformanceState
+import com.yamahamx.editor.data.model.YamahaVoice
 import java.text.Normalizer
 import java.util.Locale
+
+/**
+ * Planned destination **User Voice** (`U001..U128`, MIDI Bank MSB 63, Bank LSB 8, PC 0..127)
+ * for a Part whose volume is controlled by physical Knob Assign 1 and/or Assign 2.
+ */
+data class AssignUserVoicePlanItem(
+    val partIndex: Int, // 0..3 (P1..P4)
+    val sourceVoice: YamahaVoice,
+    val assign1Mapped: Boolean,
+    val assign2Mapped: Boolean,
+    val destinationSlotIndex: Int, // 0..127 -> U001..U128
+    val targetVoiceName: String
+) {
+    val partNumber: Int get() = partIndex + 1
+    val slotNumber: Int get() = destinationSlotIndex.coerceIn(0, 127) + 1
+    val slotLabel: String get() = "U${slotNumber.toString().padStart(3, '0')}"
+    val isSourceAlreadyUserVoice: Boolean
+        get() = sourceVoice.msb == YamahaSysExEncoder.USER_VOICE_BANK_MSB &&
+            sourceVoice.lsb == YamahaSysExEncoder.USER_VOICE_BANK_LSB
+    val knobsLabel: String
+        get() = when {
+            assign1Mapped && assign2Mapped -> "Assign 1 + Assign 2"
+            assign1Mapped -> "Assign 1"
+            else -> "Assign 2"
+        }
+}
 
 /**
  * State representing the status of saving a Performance to the physical Yamaha MX hardware.
@@ -175,11 +202,17 @@ object YamahaMxSysExStorage {
         }
 
         // 3. Multi Part Parameters for Parts 1 to 16
-        state.parts.forEach { part ->
+        val normalizedParts = state.parts.map { part ->
             val pIdx = part.partIndex.coerceIn(0, 15)
+            val rxCh = if (pIdx == 0 && (part.receiveChannel == 127 || part.receiveChannel !in 0..15)) 0 else part.receiveChannel
+            if (rxCh == part.receiveChannel) part else part.copy(receiveChannel = rxCh)
+        }
+
+        normalizedParts.forEach { part ->
+            val pIdx = part.partIndex.coerceIn(0, 15)
+            val rxCh = part.receiveChannel
 
             // Receive Channel (protect Part 1 from being disabled)
-            val rxCh = if (pIdx == 0 && (part.receiveChannel == 127 || part.receiveChannel !in 0..15)) 0 else part.receiveChannel
             batchMessages.add(YamahaSysExEncoder.setPartReceiveChannel(pIdx, rxCh))
 
             // Ensure active receive channel is silent before Voice Change when routed away from its natural channel
@@ -188,12 +221,16 @@ object YamahaMxSysExStorage {
                 batchMessages.add(YamahaSysExEncoder.createControlChangeMessage(rxCh, 123, 0))
             }
 
-            // Voice Change sequence (CC 64=0, CC 123=0 + SysEx Bank MSB, LSB, Program Change + MIDI CC 0, 32, PC)
+            // Voice Change sequence: omit channel-scoped CC 0/32/PC when the natural channel is shared (e.g. Ch 1 Layer)
+            // so Program Change never broadcasts onto layered Parts (e.g. J-Pop Bell) and re-triggers Param with Voice.
+            val isNaturalChannelShared = (pIdx == 0 && (state.common.part12Link || normalizedParts.any { it.partIndex != 0 && (it.receiveChannel == 0 || it.isLayerSelected) })) ||
+                normalizedParts.any { it.partIndex != pIdx && it.receiveChannel == pIdx }
             val voiceChangeMsgs = YamahaSysExEncoder.createVoiceChangeMessages(
                 partIndex = pIdx,
                 msb = part.voice.msb,
                 lsb = part.voice.lsb,
-                programChange = part.voice.programChange
+                programChange = part.voice.programChange,
+                includeChannelVoiceMessages = !isNaturalChannelShared
             )
             batchMessages.addAll(voiceChangeMsgs)
 
@@ -201,10 +238,14 @@ object YamahaMxSysExStorage {
             val effectiveVol = part.effectiveVolume(state.anySoloActive)
             batchMessages.add(YamahaSysExEncoder.setPartVolume(pIdx, effectiveVol))
 
-            // CC 7 only when the Part owns its channel exclusively
-            val isExclusiveChannel = rxCh in 0..15 && state.parts.none { it.partIndex != pIdx && it.receiveChannel == rxCh }
-            if (isExclusiveChannel) {
-                batchMessages.add(YamahaSysExEncoder.createControlChangeMessage(rxCh, 7, effectiveVol))
+            // CC 7 ONLY on exclusive non-Ch1 channels (never on shared Ch 1 or when Part 1-2 Link is active)
+            YamahaSysExEncoder.resolveExclusiveVolumeCcChannel(
+                partIndex = pIdx,
+                receiveChannel = rxCh,
+                parts = normalizedParts,
+                part12Link = state.common.part12Link
+            )?.let { exclusiveCh ->
+                batchMessages.add(YamahaSysExEncoder.createControlChangeMessage(exclusiveCh, 7, effectiveVol))
             }
 
             // Receive Sustain (CC 64): ON for active parts, OFF for disabled (rxCh Off) parts
@@ -220,9 +261,9 @@ object YamahaMxSysExStorage {
             batchMessages.add(YamahaSysExEncoder.setPartNoteLimitLow(pIdx, part.noteLimitLow))
             batchMessages.add(YamahaSysExEncoder.setPartNoteLimitHigh(pIdx, part.noteLimitHigh))
 
-            // Effects: Controlled Reverb & Chorus Sends (clamped <=24 / <=16 for unedited Ch 1 Layer parts)
-            val effectiveRev = YamahaSysExEncoder.resolveEffectiveReverbSend(part, state.parts)
-            val effectiveCho = YamahaSysExEncoder.resolveEffectiveChorusSend(part, state.parts)
+            // Effects: Controlled Reverb & Chorus Sends (clamped <=24 / <=16 for unedited Ch 1 Layer / Part 1-2 Link parts)
+            val effectiveRev = YamahaSysExEncoder.resolveEffectiveReverbSend(part, normalizedParts, state.common.part12Link)
+            val effectiveCho = YamahaSysExEncoder.resolveEffectiveChorusSend(part, normalizedParts, state.common.part12Link)
             batchMessages.add(YamahaSysExEncoder.setPartReverbSend(pIdx, effectiveRev))
             batchMessages.add(YamahaSysExEncoder.setPartChorusSend(pIdx, effectiveCho))
 
@@ -329,6 +370,124 @@ object YamahaMxSysExStorage {
         // 2. Proven standard Performance synchronization sequence
         messages.addAll(buildStandardPerformanceSyncMessages(state))
 
+        return messages
+    }
+
+    /**
+     * Builds a canonical Yamaha MX49/MX61 **User Voice** reference (`Bank MSB 63, Bank LSB 8, PC 0..127`)
+     * for [slotIndex] (`0..127` corresponding to `U001..U128`).
+     */
+    fun buildUserVoiceForSlot(slotIndex: Int, customName: String): YamahaVoice {
+        val clampedSlot = slotIndex.coerceIn(0, YamahaSysExEncoder.MAX_USER_VOICE_SLOTS - 1)
+        val sanitized = sanitizeMxPerformanceName(customName).trim().ifBlank {
+            "User ${clampedSlot + 1}"
+        }
+        val slotCode = "US${(clampedSlot + 1).toString().padStart(3, '0')}"
+        return YamahaVoice(
+            id = 2000 + clampedSlot,
+            name = sanitized,
+            category = "USR",
+            subCategory = slotCode,
+            msb = YamahaSysExEncoder.USER_VOICE_BANK_MSB,
+            lsb = YamahaSysExEncoder.USER_VOICE_BANK_LSB,
+            programChange = clampedSlot
+        )
+    }
+
+    /**
+     * Resolves the ordered list of distinct Parts (0..3) currently mapped to Assign 1 and/or Assign 2 Volume,
+     * paired with their destination **User Voice** slots (`0..127` = `U001..U128`) and sanitized 10-char names.
+     *
+     * - If both Assign 1 and Assign 2 target the same Part, they merge into a single [AssignUserVoicePlanItem]
+     *   with `assign1Mapped = true` and `assign2Mapped = true`.
+     * - If a mapped Part is already a User Voice (`MSB 63, LSB 8`), its current `programChange` slot is chosen
+     *   by default; otherwise the next unused default slot starting from `0` (`U001`) is assigned.
+     */
+    fun resolveMappedAssignParts(
+        state: PerformanceState,
+        slotAssignments: Map<Int, Int> = emptyMap(),
+        customNames: Map<Int, String> = emptyMap()
+    ): List<AssignUserVoicePlanItem> {
+        val target1 = state.common.assign1Target.targetPartIndex
+        val target2 = state.common.assign2Target.targetPartIndex
+        val orderedPartIndices = LinkedHashSet<Int>()
+        if (target1 != null && target1 in 0..15) orderedPartIndices.add(target1)
+        if (target2 != null && target2 in 0..15) orderedPartIndices.add(target2)
+
+        val usedSlots = HashSet<Int>()
+        val items = mutableListOf<AssignUserVoicePlanItem>()
+
+        for (pIdx in orderedPartIndices) {
+            val part = state.parts.getOrNull(pIdx) ?: continue
+            val requestedSlot = slotAssignments[pIdx]?.coerceIn(0, 127)
+            val defaultSlot = when {
+                requestedSlot != null -> requestedSlot
+                part.voice.msb == YamahaSysExEncoder.USER_VOICE_BANK_MSB &&
+                    part.voice.lsb == YamahaSysExEncoder.USER_VOICE_BANK_LSB &&
+                    part.voice.programChange !in usedSlots -> part.voice.programChange.coerceIn(0, 127)
+                else -> (0..127).firstOrNull { it !in usedSlots } ?: 0
+            }
+            usedSlots.add(defaultSlot)
+
+            val rawName = customNames[pIdx]?.takeIf { it.isNotBlank() } ?: part.voice.name
+            val sanitizedName = sanitizeMxPerformanceName(rawName).trim().ifBlank { "USER V${pIdx + 1}" }
+
+            items.add(
+                AssignUserVoicePlanItem(
+                    partIndex = pIdx,
+                    sourceVoice = part.voice,
+                    assign1Mapped = (target1 == pIdx),
+                    assign2Mapped = (target2 == pIdx),
+                    destinationSlotIndex = defaultSlot,
+                    targetVoiceName = sanitizedName
+                )
+            )
+        }
+        return items
+    }
+
+    /**
+     * Automatically updates each mapped Part in [state] to point to its chosen **User Voice**
+     * (`MSB 63, LSB 8, PC = destinationSlotIndex`), leaving all other Parts and parameters untouched.
+     */
+    fun redirectPerformancePartsToUserVoices(
+        state: PerformanceState,
+        plan: List<AssignUserVoicePlanItem>
+    ): PerformanceState {
+        if (plan.isEmpty()) return state
+        val planByPart = plan.associateBy { it.partIndex }
+        val updatedParts = state.parts.map { part ->
+            val item = planByPart[part.partIndex]
+            if (item != null) {
+                part.copy(voice = buildUserVoiceForSlot(item.destinationSlotIndex, item.targetVoiceName))
+            } else {
+                part
+            }
+        }
+        return state.copy(parts = updatedParts)
+    }
+
+    /**
+     * Builds the ordered SysEx sequence to load and configure the Mixing Voice Edit Buffer(s)
+     * (`0D 00 00 <pp>`, `40 00 00..09`, `40 06 xx`) for all planned Assign 1/2 Parts prior to
+     * physical Voice `[STORE]` into `U001..U128`.
+     */
+    fun buildPrepareAssignUserVoicesMessages(
+        state: PerformanceState,
+        plan: List<AssignUserVoicePlanItem>
+    ): List<ByteArray> {
+        val messages = mutableListOf<ByteArray>()
+        for (item in plan) {
+            val part = state.parts.getOrNull(item.partIndex) ?: continue
+            messages.addAll(
+                YamahaSysExEncoder.createPrepareAssignUserVoiceMessages(
+                    part = part,
+                    assign1KnobMapped = item.assign1Mapped,
+                    assign2KnobMapped = item.assign2Mapped,
+                    targetVoiceName = item.targetVoiceName
+                )
+            )
+        }
         return messages
     }
 }

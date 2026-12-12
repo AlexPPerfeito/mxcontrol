@@ -508,4 +508,22 @@
     <string name="btn_assign_knobs_reset">Padrão</string>
     <string name="save_keyboard_assign_summary_label">Knobs Assign 1 &amp; 2:</string>
     <string name="save_keyboard_assign_voice_store_hint">Nota MX61: o [STORE] da Performance grava o isolamento AKN1/AKN2 (bloco 37 pp 21). Se a parte alvo usar Voice Preset e você quiser manter Assign 1/2 como Volume sem o app conectado, salve antes essa Voice editada em um slot User Voice ([EDIT] → 02:Part → [STORE]) antes do [STORE] da Performance.</string>
+    <string name="save_keyboard_wizard_title">Assistente User Voice (Assign 1 &amp; 2)</string>
+    <string name="save_keyboard_wizard_step1_short">1. Slots U001–U128</string>
+    <string name="save_keyboard_wizard_step2_short">2. Gravar Voice</string>
+    <string name="save_keyboard_wizard_step3_short">3. Gravar Perf</string>
+    <string name="save_keyboard_wizard_explain">No MX61, Assign 1/2 → Volume (Controller Set 4/5) pertence à Voice e exige [STORE] em um slot User Voice (U001–U128, MSB 63 / LSB 8). O app envia a Voice já configurada e redireciona a Performance automaticamente para esse slot.</string>
+    <string name="save_keyboard_wizard_slot_label">Slot User Voice destino (MSB 63 / LSB 8):</string>
+    <string name="save_keyboard_wizard_voice_name_label">Nome da User Voice (máx. 10 ASCII):</string>
+    <string name="save_keyboard_wizard_slot_collision">Escolha slots diferentes (U001–U128) para cada Parte mapeada.</string>
+    <string name="save_keyboard_wizard_btn_send_voices">1. Enviar Voice(s) ao MX61</string>
+    <string name="save_keyboard_wizard_btn_skip_perf_only">Pular (só Performance)</string>
+    <string name="save_keyboard_wizard_step2_title">Voice(s) prontas no Edit Buffer do MX61!</string>
+    <string name="save_keyboard_wizard_step2_subtitle">Controller Set 4/5 → Volume já foi aplicado no teclado (ícone "E" no visor). Grave a(s) Voice(s) no painel físico do MX61:</string>
+    <string name="save_keyboard_wizard_step2_item_instruction">Parte %1$d (%2$s) → %3$s (MSB 63 / LSB 8 / PC %4$d)\nNo MX61: Part %1$d → [EDIT] → 02:Part → 08:Voice Name → [STORE] → escolha %3$s no dial → [ENTER] → [INC/YES].</string>
+    <string name="save_keyboard_wizard_btn_resend_voices">Reenviar Voice(s)</string>
+    <string name="save_keyboard_wizard_btn_back">Voltar</string>
+    <string name="save_keyboard_wizard_btn_redirect_and_sync">2. Atualizar Perf e Enviar</string>
+    <string name="save_keyboard_wizard_auto_redirect_note">Ao tocar acima, o app aponta automaticamente a(s) Parte(s) para User Voice (MSB 63 / LSB 8) e envia a Performance pronta para o [STORE] final.</string>
+    <string name="save_keyboard_wizard_slot_picker_title">Escolher Slot User Voice (U001–U128)</string>
 </resources>

@@ -812,7 +812,15 @@ fun PerformanceScreen(
             saveState = saveToHardwareState,
             assign1Target = state.common.assign1Target,
             assign2Target = state.common.assign2Target,
+            parts = state.parts,
+            userVoices = userVoices,
             onConfigureAssignKnobs = { showAssignKnobsDialog = true },
+            onPrepareAssignVoices = { plan, onCompleted ->
+                viewModel.prepareAssignUserVoicesOnKeyboard(plan, onCompleted)
+            },
+            onRedirectAndSyncPerformance = { name, plan ->
+                viewModel.redirectAssignPartsToUserVoicesAndSyncPerformance(name, plan)
+            },
             onSyncEditBuffer = { name ->
                 viewModel.syncFullPerformanceToEditBuffer(name)
             },

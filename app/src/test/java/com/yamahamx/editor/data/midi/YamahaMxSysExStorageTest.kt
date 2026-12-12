@@ -496,5 +496,117 @@ class YamahaMxSysExStorageTest {
             "Must NOT write 37 <pp> 00 during sync",
             messages.any { it.size >= 10 && it[0] == 0xF0.toByte() && it[5] == 0x37.toByte() && it[7] == 0x00.toByte() }
         )
+
+        // Must NEVER emit CC 07 on Ch 1 (0xB0 0x07 xx) nor broadcast Program Change on Ch 1 (0xC0 xx) when Ch 1 is layered
+        assertFalse(
+            "Must NOT emit CC 07 on Ch 1 (0xB0 0x07)",
+            messages.any { it.size == 3 && it[0] == 0xB0.toByte() && it[1] == 0x07.toByte() }
+        )
+        assertFalse(
+            "Must NOT broadcast Channel Program Change (0xC0) on shared Ch 1 Layer",
+            messages.any { it.size == 2 && it[0] == 0xC0.toByte() }
+        )
+    }
+
+    @Test
+    fun testAssignUserVoicePlanAndAutomaticRedirectionToMsb63Lsb8() {
+        val piano = YamahaVoice(1, "CncrtGrand", "AP", "A.Piano", 63, 0, 0)
+        val strings = YamahaVoice(100, "Real Strings", "STR", "Ens", 63, 1, 10)
+        val pad = YamahaVoice(200, "Warm Pad", "PAD", "Syn", 63, 2, 20)
+        val jpopBell = YamahaVoice(845, "J-Pop", "CP", "Bell", 63, 1, 22)
+
+        val parts = (0..15).map { idx ->
+            when (idx) {
+                0 -> MultiPartState(partIndex = 0, voice = piano, receiveChannel = 0)
+                1 -> MultiPartState(partIndex = 1, voice = strings, receiveChannel = 0, isLayerSelected = true)
+                2 -> MultiPartState(partIndex = 2, voice = pad, receiveChannel = 0, isLayerSelected = true)
+                3 -> MultiPartState(partIndex = 3, voice = jpopBell, receiveChannel = 0, isLayerSelected = true)
+                else -> MultiPartState(partIndex = idx, receiveChannel = idx)
+            }
+        }
+        val state = PerformanceState(
+            parts = parts,
+            common = MultiCommonState(
+                performanceName = "Worship4L",
+                assign1Target = AssignKnobTarget.PART_3_VOLUME,
+                assign2Target = AssignKnobTarget.PART_4_VOLUME
+            )
+        )
+
+        // 1. Resolve default plan: P3 -> U001 (slot 0), P4 -> U002 (slot 1)
+        val defaultPlan = YamahaMxSysExStorage.resolveMappedAssignParts(state)
+        assertEquals(2, defaultPlan.size)
+        assertEquals(2, defaultPlan[0].partIndex)
+        assertEquals(0, defaultPlan[0].destinationSlotIndex)
+        assertEquals("U001", defaultPlan[0].slotLabel)
+        assertTrue(defaultPlan[0].assign1Mapped)
+        assertFalse(defaultPlan[0].assign2Mapped)
+
+        assertEquals(3, defaultPlan[1].partIndex)
+        assertEquals(1, defaultPlan[1].destinationSlotIndex)
+        assertEquals("U002", defaultPlan[1].slotLabel)
+        assertFalse(defaultPlan[1].assign1Mapped)
+        assertTrue(defaultPlan[1].assign2Mapped)
+
+        // 2. Choose custom User Voice slots: P3 -> U015 (index 14), P4 -> U128 (index 127)
+        val customPlan = YamahaMxSysExStorage.resolveMappedAssignParts(
+            state = state,
+            slotAssignments = mapOf(2 to 14, 3 to 127),
+            customNames = mapOf(2 to "WarmPad A1", 3 to "JPop Bell2")
+        )
+        assertEquals("U015", customPlan[0].slotLabel)
+        assertEquals("U128", customPlan[1].slotLabel)
+
+        // 3. Prepare Mixing Voices SysEx includes both Controller Set 4 (P3) and Controller Set 5 (P4)
+        val prepMsgs = YamahaMxSysExStorage.buildPrepareAssignUserVoicesMessages(state, customPlan)
+        assertTrue(prepMsgs.any { it.contentEquals(byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x0D, 0x00, 0x00, 0x02, 0xF7.toByte())) })
+        assertTrue(prepMsgs.any { it.contentEquals(byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x40, 0x06, 0x0E, 0x00, 0x41, 0xF7.toByte())) })
+        assertTrue(prepMsgs.any { it.contentEquals(byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x0D, 0x00, 0x00, 0x03, 0xF7.toByte())) })
+        assertTrue(prepMsgs.any { it.contentEquals(byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x40, 0x06, 0x12, 0x00, 0x41, 0xF7.toByte())) })
+
+        // 4. Automatically redirect Performance parts to User Voice (MSB 63, LSB 8, PC 14 / 127)
+        val redirected = YamahaMxSysExStorage.redirectPerformancePartsToUserVoices(state, customPlan)
+        // P1 & P2 untouched
+        assertEquals(63, redirected.parts[0].voice.msb)
+        assertEquals(0, redirected.parts[0].voice.lsb)
+        assertEquals(1, redirected.parts[1].voice.lsb)
+        // P3 -> User Voice U015 (MSB 63, LSB 8, PC 14)
+        assertEquals(63, redirected.parts[2].voice.msb)
+        assertEquals(8, redirected.parts[2].voice.lsb)
+        assertEquals(14, redirected.parts[2].voice.programChange)
+        assertEquals("USR", redirected.parts[2].voice.category)
+        assertEquals("US015", redirected.parts[2].voice.subCategory)
+        // P4 -> User Voice U128 (MSB 63, LSB 8, PC 127)
+        assertEquals(63, redirected.parts[3].voice.msb)
+        assertEquals(8, redirected.parts[3].voice.lsb)
+        assertEquals(127, redirected.parts[3].voice.programChange)
+        assertEquals("US128", redirected.parts[3].voice.subCategory)
+
+        // 5. Final Performance Edit Buffer sync transmits MSB 63, LSB 8, PC 14/127 for P3 & P4
+        val perfMsgs = YamahaMxSysExStorage.buildFullPerformanceEditBufferMessages(redirected, "Worship4L")
+        assertTrue(perfMsgs.any { it.contentEquals(YamahaSysExEncoder.setPartBankMSB(2, 63)) })
+        assertTrue(perfMsgs.any { it.contentEquals(YamahaSysExEncoder.setPartBankLSB(2, 8)) })
+        assertTrue(perfMsgs.any { it.contentEquals(YamahaSysExEncoder.setPartProgramNumber(2, 14)) })
+        assertTrue(perfMsgs.any { it.contentEquals(YamahaSysExEncoder.setPartBankMSB(3, 63)) })
+        assertTrue(perfMsgs.any { it.contentEquals(YamahaSysExEncoder.setPartBankLSB(3, 8)) })
+        assertTrue(perfMsgs.any { it.contentEquals(YamahaSysExEncoder.setPartProgramNumber(3, 127)) })
+    }
+
+    @Test
+    fun testAssignUserVoicePlanMergesSamePartMappedToBothKnobs() {
+        val parts = (0..15).map { MultiPartState(partIndex = it, receiveChannel = it) }
+        val state = PerformanceState(
+            parts = parts,
+            common = MultiCommonState(
+                assign1Target = AssignKnobTarget.PART_2_VOLUME,
+                assign2Target = AssignKnobTarget.PART_2_VOLUME
+            )
+        )
+        val plan = YamahaMxSysExStorage.resolveMappedAssignParts(state)
+        assertEquals(1, plan.size)
+        assertEquals(1, plan[0].partIndex)
+        assertTrue(plan[0].assign1Mapped)
+        assertTrue(plan[0].assign2Mapped)
+        assertEquals("Assign 1 + Assign 2", plan[0].knobsLabel)
     }
 }

@@ -443,4 +443,22 @@
     <string name="btn_assign_knobs_reset">Default</string>
     <string name="save_keyboard_assign_summary_label">Assign 1 &amp; 2 Knobs:</string>
     <string name="save_keyboard_assign_voice_store_hint">MX61 hardware note: Performance [STORE] saves AKN1/AKN2 isolation (37 pp 21). If the target part uses a Preset Voice and you want Assign 1/2 → Volume standalone without the app, store that edited Voice once to a User Voice slot ([EDIT] → 02:Part → [STORE]) before Performance [STORE].</string>
+    <string name="save_keyboard_wizard_title">User Voice Wizard (Assign 1 &amp; 2)</string>
+    <string name="save_keyboard_wizard_step1_short">1. Slots U001–U128</string>
+    <string name="save_keyboard_wizard_step2_short">2. Store Voice</string>
+    <string name="save_keyboard_wizard_step3_short">3. Store Perf</string>
+    <string name="save_keyboard_wizard_explain">On the MX61, Assign 1/2 → Volume (Controller Set 4/5) lives inside the Voice and requires [STORE] into a User Voice slot (U001–U128, MSB 63 / LSB 8). The app prepares the Voice and automatically points the Performance to that slot.</string>
+    <string name="save_keyboard_wizard_slot_label">Destination User Voice slot (MSB 63 / LSB 8):</string>
+    <string name="save_keyboard_wizard_voice_name_label">User Voice Name (max 10 ASCII):</string>
+    <string name="save_keyboard_wizard_slot_collision">Choose distinct slots (U001–U128) for each mapped Part.</string>
+    <string name="save_keyboard_wizard_btn_send_voices">1. Send Voice(s) to MX61</string>
+    <string name="save_keyboard_wizard_btn_skip_perf_only">Skip (Perf Only)</string>
+    <string name="save_keyboard_wizard_step2_title">Voice(s) Ready in MX61 Edit Buffer!</string>
+    <string name="save_keyboard_wizard_step2_subtitle">Controller Set 4/5 → Volume is now loaded on the synth ("E" edit flag on LCD). Store the Voice(s) on the MX61 front panel:</string>
+    <string name="save_keyboard_wizard_step2_item_instruction">Part %1$d (%2$s) → %3$s (MSB 63 / LSB 8 / PC %4$d)\nOn MX61: Part %1$d → [EDIT] → 02:Part → 08:Voice Name → [STORE] → pick %3$s on dial → [ENTER] → [INC/YES].</string>
+    <string name="save_keyboard_wizard_btn_resend_voices">Resend Voice(s)</string>
+    <string name="save_keyboard_wizard_btn_back">Back</string>
+    <string name="save_keyboard_wizard_btn_redirect_and_sync">2. Update Perf &amp; Send</string>
+    <string name="save_keyboard_wizard_auto_redirect_note">Tapping above automatically redirects the mapped Part(s) to User Voice (MSB 63 / LSB 8) and sends the Performance ready for final [STORE].</string>
+    <string name="save_keyboard_wizard_slot_picker_title">Choose User Voice Slot (U001–U128)</string>
 </resources>

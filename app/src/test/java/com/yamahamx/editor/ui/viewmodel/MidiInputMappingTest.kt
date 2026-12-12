@@ -177,4 +177,56 @@ class MidiInputMappingTest {
             exclVolMsgs[1].second
         )
     }
+
+    @Test
+    fun testVolumeFaderNeverEmitsCc7OnCh1OrUnfocusedOffOrPart12Link() {
+        // Scenario 1: Part 2 (J-Pop Bell) focused solo on Ch 1 while Part 1 was decoupled to 127 (Off)
+        val focusedSoloParts = List(16) { idx ->
+            when (idx) {
+                0 -> MultiPartState(partIndex = 0, receiveChannel = 127)
+                1 -> MultiPartState(partIndex = 1, receiveChannel = 0)
+                else -> MultiPartState(partIndex = idx, receiveChannel = idx)
+            }
+        }
+        // Moving Part 2 (J-Pop) volume on Ch 1 MUST NOT send CC 07 on Ch 1 (only SysEx 37 01 0E)
+        val jpopFocusedMsgs = PerformanceViewModel.buildPartVolumeDispatchMessages(
+            partIndex = 1,
+            targetChannel = 0,
+            effectiveVol = 120,
+            parts = focusedSoloParts
+        )
+        assertEquals(1, jpopFocusedMsgs.size)
+        assertEquals("PART_1_VOL", jpopFocusedMsgs[0].first)
+
+        // Moving unfocused Part 1 (rxCh = 127 Off) volume MUST NOT fall back to Ch 1 CC 07
+        val part1OffMsgs = PerformanceViewModel.buildPartVolumeDispatchMessages(
+            partIndex = 0,
+            targetChannel = 127,
+            effectiveVol = 100,
+            parts = focusedSoloParts
+        )
+        assertEquals(1, part1OffMsgs.size)
+        assertEquals("PART_0_VOL", part1OffMsgs[0].first)
+
+        // Scenario 2: Top-bar Part 1-2 Link ON (P1 on Ch 1, P2 on Ch 2 linked in hardware)
+        val linkedParts = List(16) { idx -> MultiPartState(partIndex = idx, receiveChannel = idx) }
+        val p1LinkedMsgs = PerformanceViewModel.buildPartVolumeDispatchMessages(
+            partIndex = 0,
+            targetChannel = 0,
+            effectiveVol = 110,
+            parts = linkedParts,
+            part12Link = true
+        )
+        val p2LinkedMsgs = PerformanceViewModel.buildPartVolumeDispatchMessages(
+            partIndex = 1,
+            targetChannel = 1,
+            effectiveVol = 105,
+            parts = linkedParts,
+            part12Link = true
+        )
+        assertEquals(1, p1LinkedMsgs.size)
+        assertEquals("PART_0_VOL", p1LinkedMsgs[0].first)
+        assertEquals(1, p2LinkedMsgs.size)
+        assertEquals("PART_1_VOL", p2LinkedMsgs[0].first)
+    }
 }

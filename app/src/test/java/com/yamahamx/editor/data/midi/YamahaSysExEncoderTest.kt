@@ -848,4 +848,78 @@ class YamahaSysExEncoderTest {
         val p1Msgs = YamahaSysExEncoder.createPartMultiPartAssignMessages(parts[0], parts, common)
         assertArrayEquals(byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x37, 0x00, 0x21, 0x67, 0xF7.toByte()), p1Msgs[2])
     }
+
+    @Test
+    fun testPrepareAssignUserVoiceMessages_LoadsSysExVoiceNameArpOffAndControllerSets() {
+        val jpopBell = com.yamahamx.editor.data.model.YamahaVoice(845, "J-Pop", "CP", "Bell", 63, 1, 22)
+        val part3 = com.yamahamx.editor.data.model.MultiPartState(
+            partIndex = 2,
+            voice = jpopBell,
+            receiveChannel = 0,
+            isLayerSelected = true
+        )
+
+        val msgs = YamahaSysExEncoder.createPrepareAssignUserVoiceMessages(
+            part = part3,
+            assign1KnobMapped = true,
+            assign2KnobMapped = false,
+            targetVoiceName = "J-Pop AS1"
+        )
+
+        // 1. Must load source voice via SysEx-only (37 02 01/02/03) and NEVER broadcast Channel Program Change (0xC2)
+        org.junit.Assert.assertTrue(msgs.any { it.contentEquals(YamahaSysExEncoder.setPartBankMSB(2, 63)) })
+        org.junit.Assert.assertTrue(msgs.any { it.contentEquals(YamahaSysExEncoder.setPartBankLSB(2, 1)) })
+        org.junit.Assert.assertTrue(msgs.any { it.contentEquals(YamahaSysExEncoder.setPartProgramNumber(2, 22)) })
+        org.junit.Assert.assertFalse(
+            "Must NOT broadcast channel Program Change when preparing Mixing Voice",
+            msgs.any { it.size == 2 && (it[0].toInt() and 0xF0) == 0xC0 }
+        )
+
+        // 2. Must turn OFF Arp Switch & Arp Hold on Part 3
+        org.junit.Assert.assertTrue(msgs.any { it.contentEquals(YamahaSysExEncoder.setPartArpSwitch(2, false)) })
+        org.junit.Assert.assertTrue(msgs.any { it.contentEquals(YamahaSysExEncoder.setPartArpHold(2, YamahaSysExEncoder.ARP_HOLD_OFF)) })
+
+        // 3. Must select Part 3 Mixing Voice (0D 00 00 02) and write 10 ASCII chars to 40 00 00..09
+        org.junit.Assert.assertTrue(
+            msgs.any { it.contentEquals(byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x0D, 0x00, 0x00, 0x02, 0xF7.toByte())) }
+        )
+        org.junit.Assert.assertTrue(
+            msgs.any { it.contentEquals(byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x40, 0x00, 0x00, 'J'.code.toByte(), 0xF7.toByte())) }
+        )
+
+        // 4. Must configure Controller Set 4 (Assign 1 -> Volume 00 41, Depth 0x7F)
+        org.junit.Assert.assertTrue(
+            msgs.any { it.contentEquals(byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x40, 0x06, 0x0D, 0x08, 0xF7.toByte())) }
+        )
+        org.junit.Assert.assertTrue(
+            msgs.any { it.contentEquals(byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x40, 0x06, 0x0E, 0x00, 0x41, 0xF7.toByte())) }
+        )
+        org.junit.Assert.assertTrue(
+            msgs.any { it.contentEquals(byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x40, 0x06, 0x0C, 0x7F, 0xF7.toByte())) }
+        )
+    }
+
+    @Test
+    fun testPart12LinkClampsJPopReverbChorusAndBlocksCh1VolumeCc7() {
+        val jpopBell = com.yamahamx.editor.data.model.YamahaVoice(845, "J-Pop", "CP", "Bell", 63, 1, 22)
+        val parts = (0..15).map { idx ->
+            when (idx) {
+                0 -> com.yamahamx.editor.data.model.MultiPartState(partIndex = 0, receiveChannel = 0, reverbSend = 50, chorusSend = 30)
+                1 -> com.yamahamx.editor.data.model.MultiPartState(partIndex = 1, voice = jpopBell, receiveChannel = 1, reverbSend = 80, chorusSend = 60)
+                else -> com.yamahamx.editor.data.model.MultiPartState(partIndex = idx, receiveChannel = idx)
+            }
+        }
+
+        // With part12Link = true, Part 2 (J-Pop) is treated as layered -> Reverb <= 24, Chorus <= 16
+        assertEquals(24, YamahaSysExEncoder.resolveEffectiveReverbSend(parts[1], parts, part12Link = true))
+        assertEquals(16, YamahaSysExEncoder.resolveEffectiveChorusSend(parts[1], parts, part12Link = true))
+
+        // CC 07 MUST be suppressed on Ch 1 (always) and on Part 2 when part12Link = true
+        org.junit.Assert.assertNull(YamahaSysExEncoder.resolveExclusiveVolumeCcChannel(0, 0, parts, part12Link = false))
+        org.junit.Assert.assertNull(YamahaSysExEncoder.resolveExclusiveVolumeCcChannel(0, 0, parts, part12Link = true))
+        org.junit.Assert.assertNull(YamahaSysExEncoder.resolveExclusiveVolumeCcChannel(1, 1, parts, part12Link = true))
+
+        // When part12Link = false and Part 2 owns Ch 2 exclusively, CC 07 on Ch 2 is allowed
+        assertEquals(1, YamahaSysExEncoder.resolveExclusiveVolumeCcChannel(1, 1, parts, part12Link = false))
+    }
 }
