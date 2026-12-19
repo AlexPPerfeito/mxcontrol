@@ -256,6 +256,7 @@ data class SavedPerformance(
     val masterEqGains: List<Int> = List(5) { 64 },
     val assign1Target: AssignKnobTarget = AssignKnobTarget.VOICE_DEFAULT,
     val assign2Target: AssignKnobTarget = AssignKnobTarget.VOICE_DEFAULT,
+    val expressionPedalTarget: AssignKnobTarget = AssignKnobTarget.VOICE_DEFAULT,
     val parts: List<SavedPart>
 ) {
     val formattedDate: String
@@ -287,6 +288,7 @@ data class SavedPerformance(
             put("masterEqGains", eqArray)
             put("assign1Target", assign1Target.storageKey)
             put("assign2Target", assign2Target.storageKey)
+            put("expressionPedalTarget", expressionPedalTarget.storageKey)
             put("parts", partsArray)
         }
     }
@@ -308,6 +310,7 @@ data class SavedPerformance(
                 masterEqGains = state.common.masterEqGains,
                 assign1Target = state.common.assign1Target,
                 assign2Target = state.common.assign2Target,
+                expressionPedalTarget = state.common.expressionPedalTarget,
                 parts = state.parts.map { SavedPart.fromMultiPartState(it) }
             )
         }
@@ -338,6 +341,7 @@ data class SavedPerformance(
                 },
                 assign1Target = AssignKnobTarget.fromStorageKey(json.optString("assign1Target", "")),
                 assign2Target = AssignKnobTarget.fromStorageKey(json.optString("assign2Target", "")),
+                expressionPedalTarget = AssignKnobTarget.fromStorageKey(json.optString("expressionPedalTarget", "")),
                 parts = partsList
             )
         }

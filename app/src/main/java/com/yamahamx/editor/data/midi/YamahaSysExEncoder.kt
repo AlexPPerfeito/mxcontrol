@@ -16,7 +16,8 @@ data class PartReceiveSwitches(
     val rcvSustain: Boolean,
     val rcvModulation: Boolean,
     val rcvAssignKnob1: Boolean,
-    val rcvAssignKnob2: Boolean
+    val rcvAssignKnob2: Boolean,
+    val rcvFc1: Boolean = true
 )
 
 /**
@@ -413,6 +414,27 @@ object YamahaSysExEncoder {
     }
 
     /**
+     * Returns true when [receiveChannel] is an exclusive MIDI channel (0..15) owned solely by [partIndex]
+     * (no other Part shares it, and not coupled via hardware `Part 1-2 Link` on Parts 1..2).
+     * Used to prevent channel-scoped MIDI CCs (e.g. AEG Release CC 72 / Attack CC 73 / Decay CC 75)
+     * from bleeding across stacked Parts in `Ch 1 (Layer)`.
+     */
+    fun isExclusiveChannelForPart(
+        partIndex: Int,
+        receiveChannel: Int,
+        parts: List<MultiPartState>,
+        part12Link: Boolean = false
+    ): Boolean {
+        if (partIndex !in 0..15 || receiveChannel !in 0..15) return false
+        if (part12Link && partIndex in 0..1) return false
+        return parts.none { other ->
+            val otherIdx = other.partIndex.coerceIn(0, 15)
+            val otherRx = if (otherIdx == 0 && (other.receiveChannel == 127 || other.receiveChannel !in 0..15)) 0 else other.receiveChannel
+            otherIdx != partIndex && otherRx == receiveChannel
+        }
+    }
+
+    /**
      * Returns true when [part] is actively layered on Keyboard Channel 1 (`receiveChannel == 0`)
      * alongside at least one other active Part, explicitly flagged `isLayerSelected`, or coupled
      * via hardware `Part 1-2 Link` (`part12Link == true` for Part 1 & Part 2).
@@ -640,18 +662,35 @@ object YamahaSysExEncoder {
     }
 
     /**
+     * Returns true when [voice] is a Bell / J-Pop Chromatic Percussion voice whose native Voice Insertion Effect
+     * (delay / modulation / boost) can cause long wet tails and bus saturation when stacked inside a `Ch 1 (Layer)`
+     * and the physical keyboard volume is pushed high after closing the app.
+     */
+    fun isBellLayerVoice(voice: YamahaVoice): Boolean {
+        if (isOrganVoice(voice)) return false
+        val cat = voice.category.trim()
+        val subCat = voice.subCategory.trim()
+        val name = voice.name.trim()
+        return (cat.equals("CP", ignoreCase = true) &&
+            (subCat.contains("Bell", ignoreCase = true) || subCat.equals("SynBl", ignoreCase = true))) ||
+            name.contains("J-Pop", ignoreCase = true) ||
+            name.contains("JPop", ignoreCase = true)
+    }
+
+    /**
      * Resolves which Parts (up to [MAX_INSERTION_PARTS] = 4, the Yamaha MX49/MX61 hardware DSP limit)
      * should have their Insertion Effect enabled in Multi Common Insertion Part Switch (`36 00 4C`):
      *
      * 1. Parts with Compressor explicitly enabled (`isCompressorEnabled == true`).
      * 2. Parts with Organ voices (`isOrganVoice(part.voice)`) so VCM Rotary Speaker is ALWAYS preserved.
      * 3. Active keyboard/layer melodic parts (routed to Ch 1 / Layer) and primary melodic Parts 1..4
-     *    (excluding Drum Part 10 unless Compressor is enabled), matching Yamaha MX factory defaults so
-     *    native Voice Insertion Effects (Rotary Speaker, Amp Sim, Phaser, Wah, User Bank organs) stay active.
+     *    (excluding Drum Part 10 unless Compressor is enabled, and excluding Bell / J-Pop voices when stacked in
+     *    a Ch 1 Layer without Compressor so their native Insertion delay/gain does not saturate the layer bus).
      */
     fun resolveInsertionEnabledParts(
         parts: List<MultiPartState>,
-        excludedPartIndices: Set<Int> = emptySet()
+        excludedPartIndices: Set<Int> = emptySet(),
+        part12Link: Boolean = false
     ): Set<Int> {
         val selected = LinkedHashSet<Int>()
 
@@ -673,10 +712,12 @@ object YamahaSysExEncoder {
             }
         }
 
-        // 3. Active keyboard/layer melodic parts (e.g. User Bank organs or EPs routed to Ch 1)
+        // 3. Active keyboard/layer melodic parts (e.g. User Bank organs or EPs routed to Ch 1),
+        //    excluding Bell / J-Pop voices in multi-part Ch 1 Layers so native Insertion FX cannot cause tail saturation
         for (part in parts) {
             val idx = part.partIndex.coerceIn(0, 15)
-            if (idx !in excludedPartIndices && idx != 9 && (part.receiveChannel == 0 || part.isLayerSelected)) {
+            val skipBellLayerInsert = isBellLayerVoice(part.voice) && isPartInCh1Layer(part, parts, part12Link)
+            if (idx !in excludedPartIndices && idx != 9 && !skipBellLayerInsert && (part.receiveChannel == 0 || part.isLayerSelected)) {
                 selected.add(idx)
                 if (selected.size >= MAX_INSERTION_PARTS) return selected
             }
@@ -685,7 +726,8 @@ object YamahaSysExEncoder {
         // 4. Primary melodic parts (Parts 1..4, factory MX default)
         for (part in parts) {
             val idx = part.partIndex.coerceIn(0, 15)
-            if (idx !in excludedPartIndices && idx in 0..3) {
+            val skipBellLayerInsert = isBellLayerVoice(part.voice) && isPartInCh1Layer(part, parts, part12Link)
+            if (idx !in excludedPartIndices && idx in 0..3 && !skipBellLayerInsert) {
                 selected.add(idx)
                 if (selected.size >= MAX_INSERTION_PARTS) return selected
             }
@@ -1438,14 +1480,22 @@ object YamahaSysExEncoder {
     }
 
     /**
-     * Canonical rule for whether [part] should receive Expression Pedal (CC 11) / shared Volume (CC 7):
-     * - OFF for Part 1 (main Piano) and fixed Organs (preserving Rotary/Organ stability).
-     * - ON for intentional Layer parts (unless isolated by Assign 1/2 knob volume assignment).
+     * Canonical rule for whether [part] should receive Expression Pedal (`FC1` / `CC 11`) / shared Volume (`CC 7`):
+     * - When `common.expressionPedalTarget` explicitly targets a Part (P1..P4), returns `true` ONLY for that active Part
+     *   and `false` for all other Parts.
+     * - When set to `VOICE_DEFAULT`: OFF for Part 1 (main Piano) and fixed Organs (preserving Rotary/Organ stability);
+     *   ON for intentional Layer parts (unless isolated by Assign 1/2 knob volume assignment).
      */
     fun shouldPartReceiveExpression(
         part: MultiPartState,
         common: MultiCommonState
     ): Boolean {
+        val exprIdx = common.expressionPedalTarget.targetPartIndex
+        if (exprIdx != null) {
+            val pIdx = part.partIndex.coerceIn(0, 15)
+            val rxCh = if (pIdx == 0 && (part.receiveChannel == 127 || part.receiveChannel !in 0..15)) 0 else part.receiveChannel
+            return (rxCh in 0..15) && (pIdx == exprIdx)
+        }
         if (part.partIndex == 0) return false
         if (isOrganVoice(part.voice)) return false
 
@@ -1464,15 +1514,19 @@ object YamahaSysExEncoder {
 
     /**
      * Resolves the official MX49/MX61 Receive Switch flags (`37 pp 20` & `37 pp 21`) for [part]
-     * given the full Performance parts list and Assign 1/2 knob assignments:
+     * given the full Performance parts list, Expression Pedal target, and Assign 1/2 knob assignments:
      *
      * - `rcvAssignKnob1`: When Assign 1 targets a specific Part (P1..P4 Volume), ON ONLY for that Part and OFF for all others.
      *   When set to `VOICE_DEFAULT`, ON for all active parts.
      * - `rcvAssignKnob2`: Same strict isolation for Assign 2.
+     * - `rcvFc1` (bit 5 of `37 pp 20`) & `rcvVolumeExpression` (bit 0 of `37 pp 20`):
+     *   * When `common.expressionPedalTarget` targets a specific Part (e.g. Part 2), BOTH `rcvFc1` and `rcvVolumeExpression`
+     *     are ON ONLY for that active target Part and OFF on all other Parts — without touching `rcvModulation` (bit 3,
+     *     essential for Organ Rotary Speaker), `rcvSustain` (bit 2), or `rcvPan` (bit 1).
+     *   * When `expressionPedalTarget == VOICE_DEFAULT`, `rcvFc1` stays ON (default) and `rcvVolumeExpression` is OFF
+     *     when the Part is controlled by Assign 1/2 on a shared channel, otherwise follows [shouldPartReceiveExpression].
      * - `rcvPan`: On shared channels (e.g. multiple parts in Ch 1 Layer), ON only for Part 1 (or the first active part on that channel)
      *   so turning Pan / CC 10 never bleeds onto layered parts; ON for parts owning an exclusive channel.
-     * - `rcvVolumeExpression`: OFF when the Part is explicitly controlled by Assign 1/2 on a shared channel so CC 7/11 never fights
-     *   with Assign 1/2 volume control; otherwise follows [shouldPartReceiveExpression].
      */
     fun resolvePartReceiveSwitches(
         part: MultiPartState,
@@ -1489,6 +1543,7 @@ object YamahaSysExEncoder {
 
         val assign1Idx = common.assign1Target.targetPartIndex
         val assign2Idx = common.assign2Target.targetPartIndex
+        val exprIdx = common.expressionPedalTarget.targetPartIndex
         val isTargetedByAssign = (assign1Idx == pIdx) || (assign2Idx == pIdx)
 
         val rcvAkn1 = when {
@@ -1504,8 +1559,14 @@ object YamahaSysExEncoder {
             isSharedChannel -> pIdx == 0
             else -> true
         }
+        val rcvFc1 = if (exprIdx != null) {
+            isActive && (pIdx == exprIdx)
+        } else {
+            true
+        }
         val rcvVolExp = when {
             !isActive -> false
+            exprIdx != null -> pIdx == exprIdx
             isTargetedByAssign && isSharedChannel -> false
             else -> shouldPartReceiveExpression(part, common)
         }
@@ -1516,7 +1577,8 @@ object YamahaSysExEncoder {
             rcvSustain = isActive,
             rcvModulation = part.isModulationEnabled,
             rcvAssignKnob1 = rcvAkn1,
-            rcvAssignKnob2 = rcvAkn2
+            rcvAssignKnob2 = rcvAkn2,
+            rcvFc1 = rcvFc1
         )
     }
 
@@ -1538,7 +1600,8 @@ object YamahaSysExEncoder {
                 rcvVolExp = sw.rcvVolumeExpression,
                 rcvPan = sw.rcvPan,
                 rcvSustain = sw.rcvSustain,
-                rcvModulation = sw.rcvModulation
+                rcvModulation = sw.rcvModulation,
+                rcvFc1 = sw.rcvFc1
             ),
             setPartReceiveSwitch3(
                 partIndex = pIdx,
@@ -1684,6 +1747,24 @@ object YamahaSysExEncoder {
             msgs.addAll(createAssignKnobPartVolumeControllerSetMessages(target2, knobNumber = 2))
         }
 
+        return msgs
+    }
+
+    /**
+     * Builds the live Expression Pedal (`FC1` / `CC 11`) isolation update sequence across all 16 parts:
+     * updates `[STORE]`-persistent Multi Part Receive Switches (`37 pp 1F/20/21` with bits 5 `FC1` & 0 `Vol/Exp`
+     * isolated strictly to `common.expressionPedalTarget`) plus legacy `37 pp 3B` compatibility switch.
+     */
+    fun createExpressionPedalRoutingMessages(
+        parts: List<MultiPartState>,
+        common: MultiCommonState
+    ): List<ByteArray> {
+        val msgs = mutableListOf<ByteArray>()
+        for (part in parts) {
+            val sw = resolvePartReceiveSwitches(part, parts, common)
+            msgs.addAll(createPartMultiPartAssignMessages(part, parts, common))
+            msgs.add(setPartExpressionReceiveSwitch(part.partIndex, sw.rcvVolumeExpression))
+        }
         return msgs
     }
 

@@ -493,21 +493,25 @@
     <string name="save_keyboard_btn_close">Fechar</string>
     <string name="save_keyboard_not_connected_alert">Yamaha MX não conectado. Conecte o cabo USB OTG ou dispositivo Bluetooth MIDI para salvar no teclado.</string>
 
-    <!-- Knobs Assign 1 & 2 (Volume de Layers P1-P4) -->
+    <!-- Knobs Assign 1 & 2 e Pedal de Expressão (FC1) -->
     <string name="btn_assign_knobs_short">KNOBS</string>
     <string name="btn_assign_knobs_configure">Configurar Knobs</string>
-    <string name="dialog_assign_knobs_title">Knobs Assign 1 &amp; 2 (MX61)</string>
-    <string name="dialog_assign_knobs_subtitle">Atribua o controle de volume de camadas (P1–P4) nos Knobs físicos do painel</string>
+    <string name="dialog_assign_knobs_title">Knobs &amp; Pedal de Expressão (MX61)</string>
+    <string name="dialog_assign_knobs_subtitle">Isole o Pedal de Expressão (FC1) e os Knobs Assign 1 &amp; 2 por Parte (P1–P4)</string>
     <string name="assign_knob_1_label">KNOB ASSIGN 1 (CC 16)</string>
     <string name="assign_knob_2_label">KNOB ASSIGN 2 (CC 17)</string>
+    <string name="expression_pedal_label">PEDAL DE EXPRESSÃO (FC1 / CC 11)</string>
     <string name="assign_target_voice_default">Padrão do Timbre</string>
     <string name="assign_target_part_volume_format">Volume Parte %1$d</string>
+    <string name="expression_target_default">Padrão</string>
+    <string name="expression_target_part_format">Parte %1$d</string>
+    <string name="expression_short_part_format">P%1$d</string>
     <string name="assign_short_default">Padrão</string>
     <string name="assign_short_part_format">P%1$d Vol</string>
-    <string name="dialog_assign_knobs_hint">No painel do MX61, selecione [KNOB FUNCTION] no 3º LED (Tone 3) para usar Assign 1 e Assign 2. As chaves Receive AKN1/AKN2 isolam apenas a parte escolhida mesmo em Layer no Ch 1, sendo salvas no JSON e enviadas ao sincronizar / [STORE].</string>
+    <string name="dialog_assign_knobs_hint">Pedal de Expressão (FC1 / CC 11): grava o isolamento (37 pp 20) direto no [STORE] da Performance, preservando MW/Rotary do Organ. Knobs Assign 1/2: use [KNOB FUNCTION] no 3º LED (Tone 3) e salve a User Voice no assistente para manter sem o app.</string>
     <string name="btn_assign_knobs_reset">Padrão</string>
-    <string name="save_keyboard_assign_summary_label">Knobs Assign 1 &amp; 2:</string>
-    <string name="save_keyboard_assign_voice_store_hint">Nota MX61: o [STORE] da Performance grava o isolamento AKN1/AKN2 (bloco 37 pp 21). Se a parte alvo usar Voice Preset e você quiser manter Assign 1/2 como Volume sem o app conectado, salve antes essa Voice editada em um slot User Voice ([EDIT] → 02:Part → [STORE]) antes do [STORE] da Performance.</string>
+    <string name="save_keyboard_assign_summary_label">Knobs Assign 1/2 &amp; Pedal (FC1):</string>
+    <string name="save_keyboard_assign_voice_store_hint">Nota MX61: o [STORE] da Performance grava o isolamento AKN1/AKN2 (bloco 37 pp 21) e do Pedal FC1 (37 pp 20). Se a parte alvo usar Voice Preset e você quiser manter Assign 1/2 como Volume sem o app conectado, salve antes essa Voice editada em um slot User Voice ([EDIT] → 02:Part → [STORE]) antes do [STORE] da Performance.</string>
     <string name="save_keyboard_wizard_title">Assistente User Voice (Assign 1 &amp; 2)</string>
     <string name="save_keyboard_wizard_step1_short">1. Slots U001–U128</string>
     <string name="save_keyboard_wizard_step2_short">2. Gravar Voice</string>
@@ -518,6 +522,9 @@
     <string name="save_keyboard_wizard_slot_collision">Escolha slots diferentes (U001–U128) para cada Parte mapeada.</string>
     <string name="save_keyboard_wizard_btn_send_voices">1. Enviar Voice(s) ao MX61</string>
     <string name="save_keyboard_wizard_btn_skip_perf_only">Pular (só Performance)</string>
+    <string name="save_keyboard_skip_voice_warning_title">Pular etapa de User Voice?</string>
+    <string name="save_keyboard_skip_voice_warning_message">Sem salvar a User Voice (passos 1 a 3), o MX61 não mantém o mapeamento de Assign 1/2 após fechar o app. O isolamento do Pedal de Expressão continua salvo normalmente na Performance.</string>
+    <string name="save_keyboard_skip_voice_warning_confirm">Enviar só Performance</string>
     <string name="save_keyboard_wizard_step2_title">Voice(s) prontas no Edit Buffer do MX61!</string>
     <string name="save_keyboard_wizard_step2_subtitle">Controller Set 4/5 → Volume já foi aplicado no teclado (ícone "E" no visor). Grave a(s) Voice(s) no painel físico do MX61:</string>
     <string name="save_keyboard_wizard_step2_item_instruction">Parte %1$d (%2$s) → %3$s (MSB 63 / LSB 8 / PC %4$d)\nNo MX61: Part %1$d → [EDIT] → 02:Part → 08:Voice Name → [STORE] → escolha %3$s no dial → [ENTER] → [INC/YES].</string>

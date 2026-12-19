@@ -391,7 +391,8 @@ fun PerformanceScreen(
                         modifier = Modifier.size(36.dp)
                     ) {
                         val hasCustomAssign = state.common.assign1Target != com.yamahamx.editor.data.model.AssignKnobTarget.VOICE_DEFAULT ||
-                            state.common.assign2Target != com.yamahamx.editor.data.model.AssignKnobTarget.VOICE_DEFAULT
+                            state.common.assign2Target != com.yamahamx.editor.data.model.AssignKnobTarget.VOICE_DEFAULT ||
+                            state.common.expressionPedalTarget != com.yamahamx.editor.data.model.AssignKnobTarget.VOICE_DEFAULT
                         Icon(
                             Icons.Default.Tune,
                             contentDescription = stringResource(R.string.dialog_assign_knobs_title),
@@ -682,6 +683,7 @@ fun PerformanceScreen(
                             },
                             assign1Target = state.common.assign1Target,
                             assign2Target = state.common.assign2Target,
+                            expressionPedalTarget = state.common.expressionPedalTarget,
                             onOpenAssignKnobsDialog = { showAssignKnobsDialog = true }
                         )
                     }
@@ -812,6 +814,7 @@ fun PerformanceScreen(
             saveState = saveToHardwareState,
             assign1Target = state.common.assign1Target,
             assign2Target = state.common.assign2Target,
+            expressionPedalTarget = state.common.expressionPedalTarget,
             parts = state.parts,
             userVoices = userVoices,
             onConfigureAssignKnobs = { showAssignKnobsDialog = true },
@@ -834,14 +837,16 @@ fun PerformanceScreen(
         )
     }
 
-    // Knobs Assign 1 & 2 Modal Dialog (Layer Volumes P1–P4)
+    // Knobs Assign 1 & 2 and Expression Pedal (FC1) Modal Dialog (Layer Volumes P1–P4)
     if (showAssignKnobsDialog) {
         AssignKnobsDialog(
             assign1Target = state.common.assign1Target,
             assign2Target = state.common.assign2Target,
+            expressionPedalTarget = state.common.expressionPedalTarget,
             parts = state.parts,
             onAssign1Selected = { target -> viewModel.setAssign1Target(target) },
             onAssign2Selected = { target -> viewModel.setAssign2Target(target) },
+            onExpressionPedalSelected = { target -> viewModel.setExpressionPedalTarget(target) },
             onResetDefault = { viewModel.resetAssignKnobsToDefault() },
             onDismiss = { showAssignKnobsDialog = false }
         )

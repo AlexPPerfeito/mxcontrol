@@ -609,4 +609,71 @@ class YamahaMxSysExStorageTest {
         assertTrue(plan[0].assign2Mapped)
         assertEquals("Assign 1 + Assign 2", plan[0].knobsLabel)
     }
+
+    @Test
+    fun testExpressionPedalIsolatedOnPart2AndJPopLayerCleanBeforeStore() {
+        val piano = YamahaVoice(1, "CncrtGrand", "AP", "A.Piano", 63, 0, 0)
+        val strings = YamahaVoice(100, "Real Strings", "STR", "Ens", 63, 1, 10)
+        val organ = YamahaVoice(90, "16+8+5&1/3", "ORG", "TnWhl", 63, 0, 81)
+        val jpopBell = YamahaVoice(845, "J-Pop", "CP", "Bell", 63, 1, 22)
+
+        // Tester standard layout on Ch 1 (Layer):
+        // P1 = Piano fixed, P2 = Strings on Expression Pedal (with custom long Release 92),
+        // P3 = Organ (Rotary MW ON) on Assign 1, P4 = J-Pop Bell on Assign 2 (neutral Release 64)
+        val parts = (0..15).map { idx ->
+            when (idx) {
+                0 -> MultiPartState(partIndex = 0, voice = piano, receiveChannel = 0, isModulationEnabled = true)
+                1 -> MultiPartState(partIndex = 1, voice = strings, receiveChannel = 0, isLayerSelected = true, release = 92, isModulationEnabled = true)
+                2 -> MultiPartState(partIndex = 2, voice = organ, receiveChannel = 0, isLayerSelected = true, isModulationEnabled = true)
+                3 -> MultiPartState(partIndex = 3, voice = jpopBell, receiveChannel = 0, isLayerSelected = true, release = 64, isModulationEnabled = true)
+                else -> MultiPartState(partIndex = idx, receiveChannel = idx)
+            }
+        }
+        val state = PerformanceState(
+            parts = parts,
+            common = MultiCommonState(
+                performanceName = "WorshipMX",
+                assign1Target = AssignKnobTarget.PART_3_VOLUME,
+                assign2Target = AssignKnobTarget.PART_4_VOLUME,
+                expressionPedalTarget = AssignKnobTarget.PART_2_VOLUME
+            )
+        )
+
+        val messages = YamahaMxSysExStorage.buildFullPerformanceEditBufferMessages(state, "WorshipMX")
+        val lastVoiceChangeIdx = messages.indexOfLast {
+            it.size == 10 && it[0] == 0xF0.toByte() && it[5] == 0x37.toByte() && it[7] == YamahaSysExEncoder.ADDR_LOW_PART_PROGRAM_NUMBER
+        }
+
+        // 1. 37 pp 20 bitmask isolated strictly to Part 2 (FC1 bit 5 & Vol/Exp bit 0 ON only on P2), AFTER all Voice Changes
+        val p1Rcv2 = YamahaSysExEncoder.setPartReceiveSwitch2(0, rcvVolExp = false, rcvPan = true, rcvSustain = true, rcvModulation = true, rcvFc1 = false) // 0x4E
+        val p2Rcv2 = YamahaSysExEncoder.setPartReceiveSwitch2(1, rcvVolExp = true, rcvPan = false, rcvSustain = true, rcvModulation = true, rcvFc1 = true)  // 0x6D
+        val p3Rcv2 = YamahaSysExEncoder.setPartReceiveSwitch2(2, rcvVolExp = false, rcvPan = false, rcvSustain = true, rcvModulation = true, rcvFc1 = false) // 0x4C (Organ MW ON!)
+        val p4Rcv2 = YamahaSysExEncoder.setPartReceiveSwitch2(3, rcvVolExp = false, rcvPan = false, rcvSustain = true, rcvModulation = true, rcvFc1 = false) // 0x4C
+
+        assertTrue("P1 37 00 20 = 0x4E must be sent after Voice Changes", messages.indexOfLast { it.contentEquals(p1Rcv2) } > lastVoiceChangeIdx)
+        assertTrue("P2 37 01 20 = 0x6D must be sent after Voice Changes", messages.indexOfLast { it.contentEquals(p2Rcv2) } > lastVoiceChangeIdx)
+        assertTrue("P3 Organ 37 02 20 = 0x4C (MW preserved) must be sent after Voice Changes", messages.indexOfLast { it.contentEquals(p3Rcv2) } > lastVoiceChangeIdx)
+        assertTrue("P4 J-Pop 37 03 20 = 0x4C must be sent after Voice Changes", messages.indexOfLast { it.contentEquals(p4Rcv2) } > lastVoiceChangeIdx)
+
+        // 2. J-Pop Bell on Ch 1 Layer (no Compressor): Insertion Switch OFF (37 03 11 00 & bit 3 cleared in 36 00 4C)
+        //    while Organ Part 3 keeps Insertion FX ON (bit 2 SET in 36 00 4C)
+        assertTrue(
+            "J-Pop Bell in Ch 1 Layer without Compressor must explicitly turn InsSw OFF (37 03 11 00)",
+            messages.any { it.contentEquals(YamahaSysExEncoder.buildParamChange(0x37, 0x03, 0x11, 0x00)) }
+        )
+        val commonInsMsg = messages.last {
+            it.size == 13 && it[0] == 0xF0.toByte() && it[5] == 0x36.toByte() && it[6] == 0x00.toByte() && it[7] == 0x4C.toByte()
+        }
+        val byte4 = commonInsMsg[11].toInt() and 0x7F
+        assertTrue("Organ Part 3 bit (bit 2) must be SET in 36 00 4C", (byte4 and (1 shl 2)) != 0)
+        assertEquals("J-Pop Bell Part 4 bit (bit 3) must be CLEARED in 36 00 4C", 0, byte4 and (1 shl 3))
+
+        // 3. Part 2 custom Release (92) is sent via per-part SysEx (37 01 26 5C) and MUST NOT bleed via CC 72 = 92 on shared Ch 1
+        assertTrue(messages.any { it.contentEquals(YamahaSysExEncoder.setPartAegRelease(1, 92)) })
+        assertTrue(messages.any { it.contentEquals(YamahaSysExEncoder.setPartAegRelease(3, 64)) })
+        assertFalse(
+            "Must NOT broadcast Part 2 custom Release CC 72 = 92 onto shared Ch 1 Layer (would contaminate J-Pop Bell)",
+            messages.any { it.contentEquals(YamahaSysExEncoder.createControlChangeMessage(0, 72, 92)) }
+        )
+    }
 }

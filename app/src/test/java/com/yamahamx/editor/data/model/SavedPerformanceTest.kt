@@ -206,11 +206,42 @@ class SavedPerformanceTest {
         assertEquals(AssignKnobTarget.PART_3_VOLUME, restored.assign1Target)
         assertEquals(AssignKnobTarget.PART_4_VOLUME, restored.assign2Target)
 
-        // Legacy JSON without assign1Target / assign2Target keys must safely default to VOICE_DEFAULT
+        // Legacy JSON without assign1Target / assign2Target / expressionPedalTarget keys must safely default to VOICE_DEFAULT
         json.remove("assign1Target")
         json.remove("assign2Target")
+        json.remove("expressionPedalTarget")
         val legacyRestored = SavedPerformance.fromJson(json)
         assertEquals(AssignKnobTarget.VOICE_DEFAULT, legacyRestored.assign1Target)
         assertEquals(AssignKnobTarget.VOICE_DEFAULT, legacyRestored.assign2Target)
+        assertEquals(AssignKnobTarget.VOICE_DEFAULT, legacyRestored.expressionPedalTarget)
+    }
+
+    @Test
+    fun testExpressionPedalTargetJsonRoundtripAndLegacyFallback() {
+        val parts = List(16) { idx -> MultiPartState(partIndex = idx) }
+        val state = PerformanceState(
+            parts = parts,
+            common = MultiCommonState(
+                performanceName = "Worship FC1",
+                assign1Target = AssignKnobTarget.PART_3_VOLUME,
+                assign2Target = AssignKnobTarget.PART_4_VOLUME,
+                expressionPedalTarget = AssignKnobTarget.PART_2_VOLUME
+            )
+        )
+
+        val saved = SavedPerformance.fromState(name = "Worship FC1", categoryTag = "Igreja", state = state)
+        assertEquals(AssignKnobTarget.PART_2_VOLUME, saved.expressionPedalTarget)
+
+        val json = saved.toJson()
+        assertEquals("PART_2_VOLUME", json.getString("expressionPedalTarget"))
+        val restored = SavedPerformance.fromJson(json)
+        assertEquals(AssignKnobTarget.PART_2_VOLUME, restored.expressionPedalTarget)
+        assertEquals(AssignKnobTarget.PART_3_VOLUME, restored.assign1Target)
+        assertEquals(AssignKnobTarget.PART_4_VOLUME, restored.assign2Target)
+
+        // Legacy JSON missing expressionPedalTarget must default to VOICE_DEFAULT
+        json.remove("expressionPedalTarget")
+        val legacyRestored = SavedPerformance.fromJson(json)
+        assertEquals(AssignKnobTarget.VOICE_DEFAULT, legacyRestored.expressionPedalTarget)
     }
 }

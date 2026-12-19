@@ -2,12 +2,16 @@ package com.yamahamx.editor.data.model
 
 /**
  * Target assignment for physical Yamaha MX Assignable Knobs (ASSIGN 1 / ASSIGN 2)
- * when multiple Parts are layered on the same MIDI channel (e.g. Ch 1 Layer).
+ * and Expression Pedal (`FC1` / `CC 11`) when multiple Parts are layered on the same MIDI channel (e.g. Ch 1 Layer).
  *
- * - [VOICE_DEFAULT]: Preserves each Voice's native factory Assign 1/2 function (`Receive AKN1/2 = ON` on active parts).
- * - [PART_1_VOLUME]..[PART_4_VOLUME]: Exclusively routes `AKN1`/`AKN2` (`37 pp 21` bits 3/4) to the chosen Part
- *   and binds Controller Set 4 (Assign 1) or Set 5 (Assign 2) (`0D 00 00 <pp>` + `40 06 xx`) to `Volume` (Dest 65 = 0x00 0x41),
- *   isolating all other parts so turning the physical knob controls ONLY that Part's volume.
+ * - [VOICE_DEFAULT]: Preserves each Voice's native factory Assign 1/2 function (`Receive AKN1/2 = ON` on active parts)
+ *   and default Expression Pedal (`FC1` / `Vol/Exp`) layer behavior.
+ * - [PART_1_VOLUME]..[PART_4_VOLUME]:
+ *   * For Assign 1/2: Exclusively routes `AKN1`/`AKN2` (`37 pp 21` bits 3/4) to the chosen Part and binds
+ *     Controller Set 4 (Assign 1) or Set 5 (Assign 2) (`0D 00 00 <pp>` + `40 06 xx`) to `Volume` (Dest 65 = 0x00 0x41).
+ *   * For Expression Pedal (`expressionPedalTarget`): Exclusively enables `Receive FC1` (bit 5) and `Receive Vol/Exp`
+ *     (bit 0) in Multi Part Receive Switch 2 (`37 pp 20`, persisted directly on Performance `[STORE]`) on the chosen Part
+ *     and disables both bits on all other Parts without altering `MW` (bit 3), `Sustain` (bit 2), or `Pan` (bit 1).
  */
 enum class AssignKnobTarget(
     val storageKey: String,
@@ -39,5 +43,6 @@ data class MultiCommonState(
     val performanceName: String = "Init Performance",
     val masterEqGains: List<Int> = List(5) { 64 }, // 5-Band Master EQ Gains (0..127, Center 64 = 0.0 dB)
     val assign1Target: AssignKnobTarget = AssignKnobTarget.VOICE_DEFAULT,
-    val assign2Target: AssignKnobTarget = AssignKnobTarget.VOICE_DEFAULT
+    val assign2Target: AssignKnobTarget = AssignKnobTarget.VOICE_DEFAULT,
+    val expressionPedalTarget: AssignKnobTarget = AssignKnobTarget.VOICE_DEFAULT
 )

@@ -931,7 +931,8 @@ class PerformanceViewModel(
                         performanceName = working.name,
                         masterEqGains = working.masterEqGains,
                         assign1Target = working.assign1Target,
-                        assign2Target = working.assign2Target
+                        assign2Target = working.assign2Target,
+                        expressionPedalTarget = working.expressionPedalTarget
                     ),
                     activeFocusedPartIndex = lastFocusedPart,
                     selectedPartIndex = lastFocusedPart
@@ -959,7 +960,8 @@ class PerformanceViewModel(
                             performanceName = saved.name,
                             masterEqGains = saved.masterEqGains,
                             assign1Target = saved.assign1Target,
-                            assign2Target = saved.assign2Target
+                            assign2Target = saved.assign2Target,
+                            expressionPedalTarget = saved.expressionPedalTarget
                         ),
                         activeFocusedPartIndex = lastFocusedPart,
                         selectedPartIndex = lastFocusedPart
@@ -1122,7 +1124,8 @@ class PerformanceViewModel(
                     performanceName = performance.name,
                     masterEqGains = performance.masterEqGains,
                     assign1Target = performance.assign1Target,
-                    assign2Target = performance.assign2Target
+                    assign2Target = performance.assign2Target,
+                    expressionPedalTarget = performance.expressionPedalTarget
                 ),
                 selectedPartIndex = state.selectedPartIndex.coerceIn(0, 15),
                 activeFocusedPartIndex = state.activeFocusedPartIndex.coerceIn(0, 15)
@@ -1158,7 +1161,14 @@ class PerformanceViewModel(
         midiManager.sendSafetyFlush()
 
         val batchMessages = mutableListOf<ByteArray>()
-        val enabledInsertParts = YamahaSysExEncoder.resolveInsertionEnabledParts(currentState.parts)
+        val normalizedParts = currentState.parts.map { part ->
+            val rxCh = if (part.partIndex == 0 && (part.receiveChannel == 127 || part.receiveChannel !in 0..15)) 0 else part.receiveChannel
+            if (rxCh == part.receiveChannel) part else part.copy(receiveChannel = rxCh)
+        }
+        val enabledInsertParts = YamahaSysExEncoder.resolveInsertionEnabledParts(
+            parts = normalizedParts,
+            part12Link = currentState.common.part12Link
+        )
 
         // Ensure Part 1-2 Link status & clean Multi Common / System Knob Offsets are transmitted
         batchMessages.add(YamahaSysExEncoder.setPart12Link(currentState.common.part12Link))
@@ -1172,11 +1182,6 @@ class PerformanceViewModel(
         }
 
         // Multi Part Parameters
-        val normalizedParts = currentState.parts.map { part ->
-            val rxCh = if (part.partIndex == 0 && (part.receiveChannel == 127 || part.receiveChannel !in 0..15)) 0 else part.receiveChannel
-            if (rxCh == part.receiveChannel) part else part.copy(receiveChannel = rxCh)
-        }
-
         normalizedParts.forEach { part ->
             // 1. Receive Channel (Part 1 is strictly protected from being sent Off 127)
             val rxCh = part.receiveChannel
@@ -1239,19 +1244,25 @@ class PerformanceViewModel(
             batchMessages.add(YamahaSysExEncoder.setPartAegDecay(part.partIndex, part.decay))
             batchMessages.add(YamahaSysExEncoder.setPartAegRelease(part.partIndex, part.release))
 
-            // 8c. Envelope (AEG) CCs for active channel responsiveness
-            if (rxCh in 0..15 && (part.attack != 64 || part.decay != 64 || part.release != 64)) {
+            // 8c. Envelope (AEG) CCs ONLY on exclusive non-shared channels (prevents Pad Release CC 72 bleeding onto Bell / J-Pop on Ch 1)
+            val isExclusiveEnvChannel = YamahaSysExEncoder.isExclusiveChannelForPart(
+                partIndex = part.partIndex,
+                receiveChannel = rxCh,
+                parts = normalizedParts,
+                part12Link = currentState.common.part12Link
+            )
+            if (isExclusiveEnvChannel && (part.attack != 64 || part.decay != 64 || part.release != 64)) {
                 batchMessages.add(YamahaSysExEncoder.createControlChangeMessage(rxCh, 73, part.attack))
                 batchMessages.add(YamahaSysExEncoder.createControlChangeMessage(rxCh, 75, part.decay))
                 batchMessages.add(YamahaSysExEncoder.createControlChangeMessage(rxCh, 72, part.release))
             }
 
             // 9. Expression Pedal (CC 11) Isolation (legacy 37 pp 3B); official 37 pp 1F/20/21/3C/3D written in pass 11b after all Voice Changes.
-            val resolvedSwitches = YamahaSysExEncoder.resolvePartReceiveSwitches(part, currentState.parts, currentState.common)
+            val resolvedSwitches = YamahaSysExEncoder.resolvePartReceiveSwitches(part, normalizedParts, currentState.common)
             batchMessages.add(YamahaSysExEncoder.setPartExpressionReceiveSwitch(part.partIndex, resolvedSwitches.rcvVolumeExpression))
 
             // 10. Insertion Effect / Compressor Parameters & Type:
-            //     Preserve native Voice Insertion FX (e.g. Organ VCM Rotary Speaker) — NEVER force InsSw OFF!
+            //     Preserve native Voice Insertion FX (e.g. Organ VCM Rotary Speaker) — NEVER force InsSw OFF on Organs!
             if (part.isCompressorEnabled) {
                 batchMessages.addAll(YamahaSysExEncoder.createSetPartCompressorTypeMessages(part.partIndex, isVcm = true))
                 batchMessages.addAll(YamahaSysExEncoder.setPartInsertionSwitch(part.partIndex, true))
@@ -1263,16 +1274,18 @@ class PerformanceViewModel(
             } else if (part.partIndex in enabledInsertParts) {
                 // Keep Part InsSw ON without overwriting native Voice Insertion Effect Type (keeps Rotary Speaker active)
                 batchMessages.addAll(YamahaSysExEncoder.setPartInsertionSwitch(part.partIndex, true))
+            } else if (YamahaSysExEncoder.isBellLayerVoice(part.voice) && YamahaSysExEncoder.isPartInCh1Layer(part, normalizedParts, currentState.common.part12Link)) {
+                batchMessages.addAll(YamahaSysExEncoder.setPartInsertionSwitch(part.partIndex, false))
             }
         }
 
         // 11. Multi Common Insertion Part Switch (bitmask for Parts 1..16, max 4 parts — preserves Organ Rotary & Compressor)
         batchMessages.add(YamahaSysExEncoder.createInsertionPartSwitchMessage(enabledInsertParts))
 
-        // 11b. AFTER all Voice Changes: re-assert [STORE]-persistent Multi Part (37 pp 1F/20/21/3C/3D) Assign isolation
+        // 11b. AFTER all Voice Changes: re-assert [STORE]-persistent Multi Part (37 pp 1F/20/21/3C/3D) Assign & FC1 isolation
         //      and apply Mixing Voice Controller Sets (0D 00 00 <pp> + 40 06 xx) for live Assign 1/2 -> Volume control.
-        currentState.parts.forEach { part ->
-            batchMessages.addAll(YamahaSysExEncoder.createPartMultiPartAssignMessages(part, currentState.parts, currentState.common))
+        normalizedParts.forEach { part ->
+            batchMessages.addAll(YamahaSysExEncoder.createPartMultiPartAssignMessages(part, normalizedParts, currentState.common))
         }
         currentState.common.assign1Target.targetPartIndex?.let { targetPart ->
             batchMessages.addAll(YamahaSysExEncoder.createAssignKnobPartVolumeControllerSetMessages(targetPart, knobNumber = 1))
@@ -1285,10 +1298,17 @@ class PerformanceViewModel(
         //     so Voice-linked Arp settings cannot hold notes or stay armed in the Edit Buffer.
         batchMessages.addAll(YamahaSysExEncoder.createMelodicPartsArpOffMessages())
 
-        // 13. Clean Sustain / Sostenuto / All Notes Off + neutral Release CC 72 on unedited channels (without CC 121)
+        // 13. Clean Sustain / Sostenuto / All Notes Off + neutral Release CC 72 on unedited / shared channels (without CC 121)
         batchMessages.addAll(YamahaSysExEncoder.createEditBufferCleanHoldMessages())
-        val channelsWithCustomRelease = currentState.parts
-            .filter { it.release != 64 && it.receiveChannel in 0..15 }
+        val channelsWithCustomRelease = normalizedParts
+            .filter {
+                it.release != 64 && YamahaSysExEncoder.isExclusiveChannelForPart(
+                    partIndex = it.partIndex,
+                    receiveChannel = it.receiveChannel,
+                    parts = normalizedParts,
+                    part12Link = currentState.common.part12Link
+                )
+            }
             .map { it.receiveChannel }
             .toSet()
         for (ch in 0..15) {
@@ -1859,7 +1879,10 @@ class PerformanceViewModel(
     ): List<ByteArray> {
         val stateNow = _uiState.value
         val rxCh = if (updatedPart != null && updatedPart.receiveChannel in 0..15) updatedPart.receiveChannel else partIndex
-        val enabledInsertParts = YamahaSysExEncoder.resolveInsertionEnabledParts(stateNow.parts)
+        val enabledInsertParts = YamahaSysExEncoder.resolveInsertionEnabledParts(
+            parts = stateNow.parts,
+            part12Link = stateNow.common.part12Link
+        )
 
         return buildList {
             if (rxCh in 0..15 && rxCh != partIndex) {
@@ -1922,10 +1945,16 @@ class PerformanceViewModel(
             }
             if (exprSwitchMsg != null) add(exprSwitchMsg)
 
-            // Preserve native Insertion FX (especially Organ VCM Rotary Speaker) when Compressor is not overriding it
-            if (updatedPart != null && !updatedPart.isCompressorEnabled && partIndex in enabledInsertParts) {
-                addAll(YamahaSysExEncoder.setPartInsertionSwitch(partIndex, true))
-                add(YamahaSysExEncoder.createInsertionPartSwitchMessage(enabledInsertParts))
+            // Preserve native Insertion FX (especially Organ VCM Rotary Speaker) when Compressor is not overriding it;
+            // disable native Insertion FX on Bell / J-Pop voices stacked in a Ch 1 Layer without Compressor.
+            if (updatedPart != null && !updatedPart.isCompressorEnabled) {
+                if (partIndex in enabledInsertParts) {
+                    addAll(YamahaSysExEncoder.setPartInsertionSwitch(partIndex, true))
+                    add(YamahaSysExEncoder.createInsertionPartSwitchMessage(enabledInsertParts))
+                } else if (YamahaSysExEncoder.isBellLayerVoice(voice) && YamahaSysExEncoder.isPartInCh1Layer(updatedPart, stateNow.parts, stateNow.common.part12Link)) {
+                    addAll(YamahaSysExEncoder.setPartInsertionSwitch(partIndex, false))
+                    add(YamahaSysExEncoder.createInsertionPartSwitchMessage(enabledInsertParts))
+                }
             }
 
             if (updatedPart != null && updatedPart.isModulationEnabled && updatedPart.modulation > 0 && rxCh in 0..15) {
@@ -2128,45 +2157,54 @@ class PerformanceViewModel(
     }
 
     /**
-     * Sends MIDI CC 73 (Attack Time) on the selected part's MIDI channel (0..127, neutral center = 64).
+     * Sends per-part AEG Attack SysEx (`37 pp 23`) and MIDI CC 73 only on exclusive channels (prevents Ch 1 Layer bleed).
      */
     fun setPartAttack(partIndex: Int, attack: Int) {
         if (partIndex !in 0..15) return
         val clamped = attack.coerceIn(0, 127)
         updatePart(partIndex) { it.copy(attack = clamped) }
 
-        val part = _uiState.value.parts.getOrNull(partIndex)
+        val stateNow = _uiState.value
+        val part = stateNow.parts.getOrNull(partIndex)
+        midiManager.sendThrottled("PART_${partIndex}_SYSEX_ATK", YamahaSysExEncoder.setPartAegAttack(partIndex, clamped))
         val channel = if (part != null && part.receiveChannel in 0..15) part.receiveChannel else partIndex
-        val msg = YamahaSysExEncoder.createControlChangeMessage(channel, 73, clamped)
-        midiManager.sendThrottled("PART_${partIndex}_CC73", msg)
+        if (YamahaSysExEncoder.isExclusiveChannelForPart(partIndex, channel, stateNow.parts, stateNow.common.part12Link)) {
+            midiManager.sendThrottled("PART_${partIndex}_CC73", YamahaSysExEncoder.createControlChangeMessage(channel, 73, clamped))
+        }
     }
 
     /**
-     * Sends MIDI CC 75 (Decay Time) on the selected part's MIDI channel (0..127, neutral center = 64).
+     * Sends per-part AEG Decay SysEx (`37 pp 24`) and MIDI CC 75 only on exclusive channels (prevents Ch 1 Layer bleed).
      */
     fun setPartDecay(partIndex: Int, decay: Int) {
         if (partIndex !in 0..15) return
         val clamped = decay.coerceIn(0, 127)
         updatePart(partIndex) { it.copy(decay = clamped) }
 
-        val part = _uiState.value.parts.getOrNull(partIndex)
+        val stateNow = _uiState.value
+        val part = stateNow.parts.getOrNull(partIndex)
+        midiManager.sendThrottled("PART_${partIndex}_SYSEX_DCY", YamahaSysExEncoder.setPartAegDecay(partIndex, clamped))
         val channel = if (part != null && part.receiveChannel in 0..15) part.receiveChannel else partIndex
-        val msg = YamahaSysExEncoder.createControlChangeMessage(channel, 75, clamped)
-        midiManager.sendThrottled("PART_${partIndex}_CC75", msg)
+        if (YamahaSysExEncoder.isExclusiveChannelForPart(partIndex, channel, stateNow.parts, stateNow.common.part12Link)) {
+            midiManager.sendThrottled("PART_${partIndex}_CC75", YamahaSysExEncoder.createControlChangeMessage(channel, 75, clamped))
+        }
     }
 
     /**
-     * Sends MIDI CC 72 (Release Time) on the selected part's MIDI channel (0..127, neutral center = 64).
+     * Sends per-part AEG Release SysEx (`37 pp 26`) and MIDI CC 72 only on exclusive channels (prevents Ch 1 Layer bleed).
      */
     fun setPartRelease(partIndex: Int, release: Int) {
         if (partIndex !in 0..15) return
         val clamped = release.coerceIn(0, 127)
         updatePart(partIndex) { it.copy(release = clamped) }
 
-        val part = _uiState.value.parts.getOrNull(partIndex)
+        val stateNow = _uiState.value
+        val part = stateNow.parts.getOrNull(partIndex)
+        midiManager.sendThrottled("PART_${partIndex}_SYSEX_REL", YamahaSysExEncoder.setPartAegRelease(partIndex, clamped))
         val channel = if (part != null && part.receiveChannel in 0..15) part.receiveChannel else partIndex
-        val msg = YamahaSysExEncoder.createControlChangeMessage(channel, 72, clamped)
-        midiManager.sendThrottled("PART_${partIndex}_CC72", msg)
+        if (YamahaSysExEncoder.isExclusiveChannelForPart(partIndex, channel, stateNow.parts, stateNow.common.part12Link)) {
+            midiManager.sendThrottled("PART_${partIndex}_CC72", YamahaSysExEncoder.createControlChangeMessage(channel, 72, clamped))
+        }
     }
 
     /**
@@ -2575,6 +2613,25 @@ class PerformanceViewModel(
         midiManager.sendKeyedSequence("ASSIGN_KNOBS_ROUTING", routingMsgs, delayMs = 5L)
     }
 
+    /**
+     * Updates the target Part (P1–P4 or Default) isolated for the physical Expression Pedal (`FC1` / `CC 11`)
+     * via Multi Part Receive Switch 2 (`37 pp 20` bits 5 `FC1` & 0 `Vol/Exp`, saved directly on Performance `[STORE]`),
+     * persists to the current working performance, and transmits live SysEx updates across all 16 parts.
+     */
+    fun setExpressionPedalTarget(target: AssignKnobTarget) {
+        _uiState.update { state ->
+            state.copy(common = state.common.copy(expressionPedalTarget = target))
+        }
+        persistCurrentWorkingState()
+
+        val updatedState = _uiState.value
+        val routingMsgs = YamahaSysExEncoder.createExpressionPedalRoutingMessages(
+            parts = updatedState.parts,
+            common = updatedState.common
+        )
+        midiManager.sendKeyedSequence("EXPRESSION_PEDAL_ROUTING", routingMsgs, delayMs = 5L)
+    }
+
     fun resetAssignKnobsToDefault() {
         val prevCommon = _uiState.value.common
         val prev1 = prevCommon.assign1Target.targetPartIndex
@@ -2583,18 +2640,27 @@ class PerformanceViewModel(
             state.copy(
                 common = state.common.copy(
                     assign1Target = AssignKnobTarget.VOICE_DEFAULT,
-                    assign2Target = AssignKnobTarget.VOICE_DEFAULT
+                    assign2Target = AssignKnobTarget.VOICE_DEFAULT,
+                    expressionPedalTarget = AssignKnobTarget.VOICE_DEFAULT
                 )
             )
         }
         persistCurrentWorkingState()
         val updatedState = _uiState.value
-        val routingMsgs = YamahaSysExEncoder.createAssignKnobsRoutingMessages(
-            parts = updatedState.parts,
-            common = updatedState.common,
-            clearedAssign1PartIndex = prev1,
-            clearedAssign2PartIndex = prev2
-        )
+        val routingMsgs = buildList {
+            addAll(
+                YamahaSysExEncoder.createAssignKnobsRoutingMessages(
+                    parts = updatedState.parts,
+                    common = updatedState.common,
+                    clearedAssign1PartIndex = prev1,
+                    clearedAssign2PartIndex = prev2
+                )
+            )
+            updatedState.parts.forEach { part ->
+                val sw = YamahaSysExEncoder.resolvePartReceiveSwitches(part, updatedState.parts, updatedState.common)
+                add(YamahaSysExEncoder.setPartExpressionReceiveSwitch(part.partIndex, sw.rcvVolumeExpression))
+            }
+        }
         midiManager.sendKeyedSequence("ASSIGN_KNOBS_ROUTING", routingMsgs, delayMs = 5L)
     }
 

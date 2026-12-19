@@ -63,6 +63,7 @@ fun SaveToKeyboardDialog(
     saveState: SaveToHardwareState,
     assign1Target: AssignKnobTarget = AssignKnobTarget.VOICE_DEFAULT,
     assign2Target: AssignKnobTarget = AssignKnobTarget.VOICE_DEFAULT,
+    expressionPedalTarget: AssignKnobTarget = AssignKnobTarget.VOICE_DEFAULT,
     parts: List<MultiPartState> = emptyList(),
     userVoices: List<YamahaVoice> = emptyList(),
     onConfigureAssignKnobs: (() -> Unit)? = null,
@@ -77,6 +78,7 @@ fun SaveToKeyboardDialog(
     var slotAssignments by remember { mutableStateOf<Map<Int, Int>>(emptyMap()) }
     var customVoiceNames by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
     var activeSlotPickerPartIndex by remember { mutableStateOf<Int?>(null) }
+    var showSkipUserVoiceWarning by remember { mutableStateOf(false) }
 
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE ||
@@ -89,13 +91,15 @@ fun SaveToKeyboardDialog(
 
     val hasCustomAssign = assign1Target != AssignKnobTarget.VOICE_DEFAULT ||
         assign2Target != AssignKnobTarget.VOICE_DEFAULT
+    val hasCustomExpression = expressionPedalTarget != AssignKnobTarget.VOICE_DEFAULT
 
-    val pseudoState = remember(parts, assign1Target, assign2Target) {
+    val pseudoState = remember(parts, assign1Target, assign2Target, expressionPedalTarget) {
         PerformanceState(
             parts = parts.ifEmpty { List(16) { MultiPartState(partIndex = it) } },
             common = MultiCommonState(
                 assign1Target = assign1Target,
-                assign2Target = assign2Target
+                assign2Target = assign2Target,
+                expressionPedalTarget = expressionPedalTarget
             )
         )
     }
@@ -325,12 +329,15 @@ fun SaveToKeyboardDialog(
                             val as2Label = assign2Target.partNumber?.let {
                                 stringResource(R.string.assign_short_part_format, it)
                             } ?: stringResource(R.string.assign_short_default)
+                            val fc1Label = expressionPedalTarget.partNumber?.let {
+                                stringResource(R.string.expression_short_part_format, it)
+                            } ?: stringResource(R.string.assign_short_default)
 
                             Card(
                                 colors = CardDefaults.cardColors(containerColor = Color(0xFF141B2B)),
                                 border = BorderStroke(
                                     1.dp,
-                                    if (hasCustomAssign) YamahaGold.copy(alpha = 0.6f) else SynthCardBorder
+                                    if (hasCustomAssign || hasCustomExpression) YamahaGold.copy(alpha = 0.6f) else SynthCardBorder
                                 ),
                                 shape = RoundedCornerShape(8.dp),
                                 modifier = Modifier.fillMaxWidth()
@@ -354,9 +361,9 @@ fun SaveToKeyboardDialog(
                                                 fontWeight = FontWeight.SemiBold
                                             )
                                             Text(
-                                                text = "AS1: $as1Label  •  AS2: $as2Label",
-                                                color = if (hasCustomAssign) YamahaGold else Color.White,
-                                                fontSize = 12.sp,
+                                                text = "AS1: $as1Label  •  AS2: $as2Label  •  FC1: $fc1Label",
+                                                color = if (hasCustomAssign || hasCustomExpression) YamahaGold else Color.White,
+                                                fontSize = 11.5.sp,
                                                 fontWeight = FontWeight.Bold
                                             )
                                         }
@@ -463,7 +470,7 @@ fun SaveToKeyboardDialog(
                                     }
 
                                     OutlinedButton(
-                                        onClick = { onSyncEditBuffer(sanitizedName) },
+                                        onClick = { showSkipUserVoiceWarning = true },
                                         enabled = isConnected,
                                         border = BorderStroke(1.dp, YamahaCyan.copy(alpha = 0.55f)),
                                         colors = ButtonDefaults.outlinedButtonColors(contentColor = YamahaCyan),
@@ -604,6 +611,66 @@ fun SaveToKeyboardDialog(
                 }
             }
         }
+    }
+
+    // Explicit warning when skipping User Voice store while Assign 1/2 are mapped to Part Volume
+    if (showSkipUserVoiceWarning) {
+        AlertDialog(
+            onDismissRequest = { showSkipUserVoiceWarning = false },
+            containerColor = SynthPanelSurface,
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = null,
+                    tint = YamahaGold,
+                    modifier = Modifier.size(28.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = stringResource(R.string.save_keyboard_skip_voice_warning_title),
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.save_keyboard_skip_voice_warning_message),
+                    color = SynthLightText,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { showSkipUserVoiceWarning = false }) {
+                    Text(
+                        text = stringResource(R.string.save_keyboard_wizard_btn_back),
+                        color = Color.LightGray,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showSkipUserVoiceWarning = false
+                        onSyncEditBuffer(sanitizedName)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = YamahaCyan,
+                        contentColor = Color.Black
+                    ),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.save_keyboard_skip_voice_warning_confirm),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.5.sp
+                    )
+                }
+            }
+        )
     }
 
     // 128-Slot User Voice Picker Dialog (U001..U128 -> MSB 63, LSB 8, PC 0..127)

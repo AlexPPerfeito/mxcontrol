@@ -65,6 +65,7 @@ fun MixerOverviewScreen(
     onStartMidiLearn: (MidiLearnableParameter, Int) -> Unit = { _, _ -> },
     assign1Target: AssignKnobTarget = AssignKnobTarget.VOICE_DEFAULT,
     assign2Target: AssignKnobTarget = AssignKnobTarget.VOICE_DEFAULT,
+    expressionPedalTarget: AssignKnobTarget = AssignKnobTarget.VOICE_DEFAULT,
     onOpenAssignKnobsDialog: () -> Unit = {},
     anySoloActive: Boolean = parts.any { it.isSolo },
     modifier: Modifier = Modifier
@@ -139,6 +140,7 @@ fun MixerOverviewScreen(
                     AssignKnobsQuickPill(
                         assign1Target = assign1Target,
                         assign2Target = assign2Target,
+                        expressionPedalTarget = expressionPedalTarget,
                         compact = true,
                         onClick = onOpenAssignKnobsDialog
                     )
@@ -226,6 +228,7 @@ fun MixerOverviewScreen(
                     AssignKnobsQuickPill(
                         assign1Target = assign1Target,
                         assign2Target = assign2Target,
+                        expressionPedalTarget = expressionPedalTarget,
                         compact = false,
                         onClick = onOpenAssignKnobsDialog
                     )
@@ -297,15 +300,19 @@ fun MixerOverviewScreen(
 private fun AssignKnobsQuickPill(
     assign1Target: AssignKnobTarget,
     assign2Target: AssignKnobTarget,
+    expressionPedalTarget: AssignKnobTarget = AssignKnobTarget.VOICE_DEFAULT,
     compact: Boolean,
     onClick: () -> Unit
 ) {
     val hasCustomAssign = assign1Target != AssignKnobTarget.VOICE_DEFAULT ||
-        assign2Target != AssignKnobTarget.VOICE_DEFAULT
+        assign2Target != AssignKnobTarget.VOICE_DEFAULT ||
+        expressionPedalTarget != AssignKnobTarget.VOICE_DEFAULT
     val badgeText = if (hasCustomAssign) {
-        val a1 = assign1Target.partNumber?.let { "AS1:P$it" } ?: "AS1:-"
-        val a2 = assign2Target.partNumber?.let { "AS2:P$it" } ?: "AS2:-"
-        "$a1 $a2"
+        buildList {
+            expressionPedalTarget.partNumber?.let { add("FC1:P$it") }
+            assign1Target.partNumber?.let { add("AS1:P$it") }
+            assign2Target.partNumber?.let { add("AS2:P$it") }
+        }.joinToString(" ")
     } else {
         stringResource(R.string.btn_assign_knobs_short)
     }

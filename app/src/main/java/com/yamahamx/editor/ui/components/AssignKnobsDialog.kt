@@ -32,8 +32,9 @@ import com.yamahamx.editor.data.model.MultiPartState
 import com.yamahamx.editor.ui.theme.*
 
 /**
- * Quick modal dialog to map physical Yamaha MX61 Knobs **ASSIGN 1 (CC 16)** and **ASSIGN 2 (CC 17)**
- * to individual Layer Part volumes (Parts 1–4) or restore each Voice's native factory assignment.
+ * Quick modal dialog to isolate the physical Yamaha MX61 **Expression Pedal (FC1 / CC 11)**
+ * (`37 pp 20` bits 5 & 0) and map physical Knobs **ASSIGN 1 (CC 16)** and **ASSIGN 2 (CC 17)**
+ * to individual Layer Part volumes (Parts 1–4) or restore defaults.
  */
 @Composable
 fun AssignKnobsDialog(
@@ -43,7 +44,9 @@ fun AssignKnobsDialog(
     onAssign1Selected: (AssignKnobTarget) -> Unit,
     onAssign2Selected: (AssignKnobTarget) -> Unit,
     onResetDefault: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    expressionPedalTarget: AssignKnobTarget = AssignKnobTarget.VOICE_DEFAULT,
+    onExpressionPedalSelected: (AssignKnobTarget) -> Unit = {}
 ) {
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE ||
@@ -59,7 +62,7 @@ fun AssignKnobsDialog(
             color = SynthPanelSurface,
             border = BorderStroke(1.dp, SynthCardBorder),
             modifier = Modifier
-                .fillMaxWidth(if (isLandscape) 0.86f else 0.94f)
+                .fillMaxWidth(if (isLandscape) 0.94f else 0.94f)
                 .heightIn(max = screenHeight * 0.90f)
                 .padding(horizontal = 8.dp, vertical = 8.dp)
         ) {
@@ -109,17 +112,29 @@ fun AssignKnobsDialog(
                     }
                 }
 
-                // Knob 1 & Knob 2 selectors (side-by-side in landscape, stacked in portrait)
+                // Expression Pedal (FC1) & Knobs Assign 1/2 selectors (3 columns in landscape, stacked in portrait)
                 if (isLandscape) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        AssignKnobSection(
+                            title = stringResource(R.string.expression_pedal_label),
+                            accentColor = SynthGreen,
+                            selectedTarget = expressionPedalTarget,
+                            parts = parts,
+                            defaultLabel = stringResource(R.string.expression_target_default),
+                            partLabelFormatRes = R.string.expression_target_part_format,
+                            onSelect = onExpressionPedalSelected,
+                            modifier = Modifier.weight(1f)
+                        )
                         AssignKnobSection(
                             title = stringResource(R.string.assign_knob_1_label),
                             accentColor = YamahaCyan,
                             selectedTarget = assign1Target,
                             parts = parts,
+                            defaultLabel = stringResource(R.string.assign_target_voice_default),
+                            partLabelFormatRes = R.string.assign_target_part_volume_format,
                             onSelect = onAssign1Selected,
                             modifier = Modifier.weight(1f)
                         )
@@ -128,16 +143,30 @@ fun AssignKnobsDialog(
                             accentColor = YamahaGold,
                             selectedTarget = assign2Target,
                             parts = parts,
+                            defaultLabel = stringResource(R.string.assign_target_voice_default),
+                            partLabelFormatRes = R.string.assign_target_part_volume_format,
                             onSelect = onAssign2Selected,
                             modifier = Modifier.weight(1f)
                         )
                     }
                 } else {
                     AssignKnobSection(
+                        title = stringResource(R.string.expression_pedal_label),
+                        accentColor = SynthGreen,
+                        selectedTarget = expressionPedalTarget,
+                        parts = parts,
+                        defaultLabel = stringResource(R.string.expression_target_default),
+                        partLabelFormatRes = R.string.expression_target_part_format,
+                        onSelect = onExpressionPedalSelected,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    AssignKnobSection(
                         title = stringResource(R.string.assign_knob_1_label),
                         accentColor = YamahaCyan,
                         selectedTarget = assign1Target,
                         parts = parts,
+                        defaultLabel = stringResource(R.string.assign_target_voice_default),
+                        partLabelFormatRes = R.string.assign_target_part_volume_format,
                         onSelect = onAssign1Selected,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -146,6 +175,8 @@ fun AssignKnobsDialog(
                         accentColor = YamahaGold,
                         selectedTarget = assign2Target,
                         parts = parts,
+                        defaultLabel = stringResource(R.string.assign_target_voice_default),
+                        partLabelFormatRes = R.string.assign_target_part_volume_format,
                         onSelect = onAssign2Selected,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -219,6 +250,8 @@ private fun AssignKnobSection(
     accentColor: Color,
     selectedTarget: AssignKnobTarget,
     parts: List<MultiPartState>,
+    defaultLabel: String,
+    partLabelFormatRes: Int,
     onSelect: (AssignKnobTarget) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -243,11 +276,11 @@ private fun AssignKnobSection(
             AssignKnobTarget.entries.forEach { option ->
                 val isSelected = option == selectedTarget
                 val label = when (option) {
-                    AssignKnobTarget.VOICE_DEFAULT -> stringResource(R.string.assign_target_voice_default)
-                    AssignKnobTarget.PART_1_VOLUME -> formatPartOptionLabel(1, parts.getOrNull(0))
-                    AssignKnobTarget.PART_2_VOLUME -> formatPartOptionLabel(2, parts.getOrNull(1))
-                    AssignKnobTarget.PART_3_VOLUME -> formatPartOptionLabel(3, parts.getOrNull(2))
-                    AssignKnobTarget.PART_4_VOLUME -> formatPartOptionLabel(4, parts.getOrNull(3))
+                    AssignKnobTarget.VOICE_DEFAULT -> defaultLabel
+                    AssignKnobTarget.PART_1_VOLUME -> formatPartOptionLabel(partLabelFormatRes, 1, parts.getOrNull(0))
+                    AssignKnobTarget.PART_2_VOLUME -> formatPartOptionLabel(partLabelFormatRes, 2, parts.getOrNull(1))
+                    AssignKnobTarget.PART_3_VOLUME -> formatPartOptionLabel(partLabelFormatRes, 3, parts.getOrNull(2))
+                    AssignKnobTarget.PART_4_VOLUME -> formatPartOptionLabel(partLabelFormatRes, 4, parts.getOrNull(3))
                 }
 
                 Surface(
@@ -294,8 +327,8 @@ private fun AssignKnobSection(
 }
 
 @Composable
-private fun formatPartOptionLabel(partNumber: Int, part: MultiPartState?): String {
-    val base = stringResource(R.string.assign_target_part_volume_format, partNumber)
+private fun formatPartOptionLabel(formatRes: Int, partNumber: Int, part: MultiPartState?): String {
+    val base = stringResource(formatRes, partNumber)
     val voiceName = part?.voice?.name?.takeIf { it.isNotBlank() }
     return if (voiceName != null) "$base • $voiceName" else base
 }

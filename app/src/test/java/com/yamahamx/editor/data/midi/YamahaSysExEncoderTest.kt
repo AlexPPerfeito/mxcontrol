@@ -922,4 +922,63 @@ class YamahaSysExEncoderTest {
         // When part12Link = false and Part 2 owns Ch 2 exclusively, CC 07 on Ch 2 is allowed
         assertEquals(1, YamahaSysExEncoder.resolveExclusiveVolumeCcChannel(1, 1, parts, part12Link = false))
     }
+
+    @Test
+    fun testExpressionPedalFc1AndVolExpIsolationBitmask37pp20PreservesOrganMw() {
+        val piano = com.yamahamx.editor.data.model.YamahaVoice(1, "CncrtGrand", "AP", "A.Piano", 63, 0, 0)
+        val strings = com.yamahamx.editor.data.model.YamahaVoice(100, "Real Strings", "STR", "Ens", 63, 1, 10)
+        val organ = com.yamahamx.editor.data.model.YamahaVoice(90, "16+8+5&1/3", "ORG", "TnWhl", 63, 0, 81)
+        val jpopBell = com.yamahamx.editor.data.model.YamahaVoice(845, "J-Pop", "CP", "Bell", 63, 1, 22)
+
+        val parts = (0..15).map { idx ->
+            when (idx) {
+                0 -> com.yamahamx.editor.data.model.MultiPartState(partIndex = 0, voice = piano, receiveChannel = 0, isModulationEnabled = true)
+                1 -> com.yamahamx.editor.data.model.MultiPartState(partIndex = 1, voice = strings, receiveChannel = 0, isLayerSelected = true, isModulationEnabled = true)
+                2 -> com.yamahamx.editor.data.model.MultiPartState(partIndex = 2, voice = organ, receiveChannel = 0, isLayerSelected = true, isModulationEnabled = true)
+                3 -> com.yamahamx.editor.data.model.MultiPartState(partIndex = 3, voice = jpopBell, receiveChannel = 0, isLayerSelected = true, isModulationEnabled = true)
+                else -> com.yamahamx.editor.data.model.MultiPartState(partIndex = idx, receiveChannel = idx, isModulationEnabled = true)
+            }
+        }
+        val common = com.yamahamx.editor.data.model.MultiCommonState(
+            assign1Target = com.yamahamx.editor.data.model.AssignKnobTarget.PART_3_VOLUME,
+            assign2Target = com.yamahamx.editor.data.model.AssignKnobTarget.PART_4_VOLUME,
+            expressionPedalTarget = com.yamahamx.editor.data.model.AssignKnobTarget.PART_2_VOLUME
+        )
+
+        // Part 1 (fixed Piano): FC2(0x40) | MW(0x08) | Sus(0x04) | Pan(0x02) = 0x4E (FC1 bit5 = 0, Vol/Exp bit0 = 0)
+        val p1Rcv2 = YamahaSysExEncoder.createPartReceiveSwitchMessages(parts[0], parts, common)[1]
+        assertArrayEquals(byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x37, 0x00, 0x20, 0x4E, 0xF7.toByte()), p1Rcv2)
+
+        // Part 2 (Expression Pedal target): FC2(0x40) | FC1(0x20) | MW(0x08) | Sus(0x04) | Vol/Exp(0x01) = 0x6D
+        val p2Rcv2 = YamahaSysExEncoder.createPartReceiveSwitchMessages(parts[1], parts, common)[1]
+        assertArrayEquals(byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x37, 0x01, 0x20, 0x6D, 0xF7.toByte()), p2Rcv2)
+
+        // Part 3 (Organ with Rotary Speaker): FC2(0x40) | MW(0x08) | Sus(0x04) = 0x4C (FC1=0, Vol/Exp=0, MW=1 preserved!)
+        val p3Rcv2 = YamahaSysExEncoder.createPartReceiveSwitchMessages(parts[2], parts, common)[1]
+        assertArrayEquals(byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x37, 0x02, 0x20, 0x4C, 0xF7.toByte()), p3Rcv2)
+        org.junit.Assert.assertTrue("Organ Part 3 MW bit (bit 3) must remain ON", (p3Rcv2[8].toInt() and 0x08) != 0)
+        org.junit.Assert.assertEquals("Organ Part 3 FC1 bit (bit 5) must be OFF", 0, p3Rcv2[8].toInt() and 0x20)
+        org.junit.Assert.assertEquals("Organ Part 3 Vol/Exp bit (bit 0) must be OFF", 0, p3Rcv2[8].toInt() and 0x01)
+
+        // Part 4 (J-Pop Bell): FC2(0x40) | MW(0x08) | Sus(0x04) = 0x4C
+        val p4Rcv2 = YamahaSysExEncoder.createPartReceiveSwitchMessages(parts[3], parts, common)[1]
+        assertArrayEquals(byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x37, 0x03, 0x20, 0x4C, 0xF7.toByte()), p4Rcv2)
+
+        // Part 5 (exclusive Ch 5, non-target): FC2(0x40) | MW(0x08) | Sus(0x04) | Pan(0x02) = 0x4E (Pan preserved, FC1/VolExp OFF)
+        val p5Rcv2 = YamahaSysExEncoder.createPartReceiveSwitchMessages(parts[4], parts, common)[1]
+        assertArrayEquals(byteArrayOf(0xF0.toByte(), 0x43, 0x10, 0x7F, 0x17, 0x37, 0x04, 0x20, 0x4E, 0xF7.toByte()), p5Rcv2)
+
+        // Live routing helper emits 37 pp 20 & legacy 37 pp 3B consistently
+        val liveMsgs = YamahaSysExEncoder.createExpressionPedalRoutingMessages(parts, common)
+        org.junit.Assert.assertTrue(liveMsgs.any { it.contentEquals(p2Rcv2) })
+        org.junit.Assert.assertTrue(liveMsgs.any { it.contentEquals(p3Rcv2) })
+        org.junit.Assert.assertTrue(liveMsgs.any { it.contentEquals(YamahaSysExEncoder.setPartExpressionReceiveSwitch(1, true)) })
+        org.junit.Assert.assertTrue(liveMsgs.any { it.contentEquals(YamahaSysExEncoder.setPartExpressionReceiveSwitch(0, false)) })
+        org.junit.Assert.assertTrue(liveMsgs.any { it.contentEquals(YamahaSysExEncoder.setPartExpressionReceiveSwitch(2, false)) })
+
+        // J-Pop Bell stacked in Ch 1 Layer (no Compressor) is excluded from automatic Insertion FX while Organ stays enabled
+        val insertParts = YamahaSysExEncoder.resolveInsertionEnabledParts(parts)
+        org.junit.Assert.assertTrue("Organ Part 3 must keep Insertion FX active", 2 in insertParts)
+        org.junit.Assert.assertFalse("J-Pop Bell in Ch 1 Layer without Compressor must not force Insertion FX ON", 3 in insertParts)
+    }
 }
