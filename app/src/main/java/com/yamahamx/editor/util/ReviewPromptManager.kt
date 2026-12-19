@@ -1,17 +1,18 @@
 package com.yamahamx.editor.util
 
-import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
 import android.util.Log
-import com.google.android.play.core.review.ReviewManagerFactory
 import java.util.concurrent.TimeUnit
 
 object ReviewPromptManager {
     private const val TAG = "ReviewPromptManager"
     private const val PREFS_NAME = "mxcontrol_review_prefs"
+
+    const val PLAY_STORE_PACKAGE = "com.android.vending"
 
     const val KEY_FIRST_SEEN = "first_seen_timestamp"
     const val KEY_NEXT_REVIEW_PROMPT = "next_review_prompt_timestamp"
@@ -88,32 +89,33 @@ object ReviewPromptManager {
     }
 
     /**
-     * Handles when user clicks "Avaliar agora".
-     * Postpones the next prompt by 30 days and triggers the Google Play In-App Review flow,
-     * falling back to the Play Store intent if the review flow fails or is unavailable.
+     * Builds the Google Play Store app URI (`market://`) for the given package name.
      */
-    fun launchReviewFlow(activity: Activity) {
-        scheduleNextPrompt(activity, DAYS_RATED)
+    fun buildPlayStoreMarketUri(packageName: String): String {
+        return "market://details?id=$packageName"
+    }
 
-        try {
-            val manager = ReviewManagerFactory.create(activity)
-            val request = manager.requestReviewFlow()
-            request.addOnCompleteListener { task ->
-                if (task.isSuccessful) {
-                    val reviewInfo = task.result
-                    val flow = manager.launchReviewFlow(activity, reviewInfo)
-                    flow.addOnCompleteListener {
-                        Log.d(TAG, "In-App Review flow completed.")
-                    }
-                } else {
-                    Log.w(TAG, "requestReviewFlow failed: ${task.exception?.message}. Falling back to Play Store.")
-                    openPlayStoreFallback(activity)
-                }
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error invoking ReviewManagerFactory: ${e.message}", e)
-            openPlayStoreFallback(activity)
+    /**
+     * Builds the Google Play Store web fallback URI (`https://`) for the given package name.
+     */
+    fun buildPlayStoreWebUri(packageName: String): String {
+        return "https://play.google.com/store/apps/details?id=$packageName"
+    }
+
+    /**
+     * Handles when user explicitly clicks "Avaliar agora" in the custom review dialog.
+     * Opens the app's page directly on Google Play Store (with immediate browser fallback),
+     * avoiding the silent no-op behavior of Google Play In-App Review behind custom buttons.
+     * Schedules the next prompt (+30 days) only after confirming the Intent launched successfully.
+     */
+    fun openPlayStoreForReview(context: Context): Boolean {
+        val launched = openPlayStoreFallback(context)
+        if (launched) {
+            scheduleNextPrompt(context, DAYS_RATED)
+        } else {
+            Log.w(TAG, "Play Store and browser intents failed; review prompt state was not updated.")
         }
+        return launched
     }
 
     /**
@@ -144,20 +146,84 @@ object ReviewPromptManager {
     }
 
     /**
-     * Opens Google Play Store app page directly or in a browser as fallback.
+     * Opens the Google Play Store app page directly via com.android.vending,
+     * falling back immediately to the browser URL if the Play Store app is unavailable or fails.
+     *
+     * @return true if either the Play Store app Intent or the web browser Intent launched successfully.
      */
-    fun openPlayStoreFallback(context: Context) {
+    fun openPlayStoreFallback(context: Context): Boolean {
         val packageName = context.packageName
-        try {
-            val marketIntent = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$packageName")).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        return launchStoreWithFallback(
+            launchPlayStoreApp = {
+                val marketIntent = Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse(buildPlayStoreMarketUri(packageName))
+                ).apply {
+                    setPackage(PLAY_STORE_PACKAGE)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(marketIntent)
+                Log.d(TAG, "Opened Google Play Store app for $packageName")
+            },
+            launchWebBrowser = {
+                val webIntent = Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse(buildPlayStoreWebUri(packageName))
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(webIntent)
+                Log.d(TAG, "Opened Google Play Store web page for $packageName")
+            },
+            onPlayStoreAppFailed = { e ->
+                Log.w(TAG, "Google Play Store app unavailable or failed (${e.message}). Falling back to browser.")
+            },
+            onWebBrowserFailed = { e ->
+                Log.e(TAG, "Failed to open Google Play Store web page for $packageName: ${e.message}", e)
             }
-            context.startActivity(marketIntent)
+        )
+    }
+
+    /**
+     * Core launch + fallback helper extracted for unit testing.
+     */
+    internal fun launchStoreWithFallback(
+        launchPlayStoreApp: () -> Unit,
+        launchWebBrowser: () -> Unit,
+        onPlayStoreAppFailed: (Exception) -> Unit = {},
+        onWebBrowserFailed: (Exception) -> Unit = {},
+        onSuccess: () -> Unit = {}
+    ): Boolean {
+        val launched = try {
+            launchPlayStoreApp()
+            true
+        } catch (e: ActivityNotFoundException) {
+            onPlayStoreAppFailed(e)
+            tryWebFallback(launchWebBrowser, onWebBrowserFailed)
         } catch (e: Exception) {
-            val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$packageName")).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(webIntent)
+            onPlayStoreAppFailed(e)
+            tryWebFallback(launchWebBrowser, onWebBrowserFailed)
+        }
+
+        if (launched) {
+            onSuccess()
+        }
+        return launched
+    }
+
+    private fun tryWebFallback(
+        launchWebBrowser: () -> Unit,
+        onWebBrowserFailed: (Exception) -> Unit
+    ): Boolean {
+        return try {
+            launchWebBrowser()
+            true
+        } catch (e: ActivityNotFoundException) {
+            onWebBrowserFailed(e)
+            false
+        } catch (e: Exception) {
+            onWebBrowserFailed(e)
+            false
         }
     }
 }

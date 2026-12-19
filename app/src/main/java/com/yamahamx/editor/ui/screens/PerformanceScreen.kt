@@ -782,17 +782,12 @@ fun PerformanceScreen(
         )
     }
 
-    // Google Play In-App Review Prompt Dialog
+    // Google Play Review Prompt Dialog
     if (showReviewPromptDialog && !isAnyModalOpen) {
-        val activity = context as? android.app.Activity
         ReviewPromptDialog(
             onRateClicked = {
                 showReviewPromptDialog = false
-                if (activity != null) {
-                    ReviewPromptManager.launchReviewFlow(activity)
-                } else {
-                    ReviewPromptManager.openPlayStoreFallback(context)
-                }
+                ReviewPromptManager.openPlayStoreForReview(context)
             },
             onRemindLaterClicked = {
                 showReviewPromptDialog = false

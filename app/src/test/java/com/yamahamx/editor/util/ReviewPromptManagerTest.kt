@@ -117,4 +117,75 @@ class ReviewPromptManagerTest {
         )
         assertTrue("Prompt should show after 30 days have passed", shouldShowLater)
     }
+
+    @Test
+    fun testPlayStoreUris_useExpectedPackageName() {
+        val pkg = "com.alexperfeito.mxcontrol"
+        assertEquals(
+            "market://details?id=com.alexperfeito.mxcontrol",
+            ReviewPromptManager.buildPlayStoreMarketUri(pkg)
+        )
+        assertEquals(
+            "https://play.google.com/store/apps/details?id=com.alexperfeito.mxcontrol",
+            ReviewPromptManager.buildPlayStoreWebUri(pkg)
+        )
+        assertEquals("com.android.vending", ReviewPromptManager.PLAY_STORE_PACKAGE)
+    }
+
+    @Test
+    fun testLaunchStoreWithFallback_playStoreAppSucceeds_skipsWebFallbackAndMarksSuccess() {
+        var playStoreCalled = false
+        var webCalled = false
+        var successCalled = false
+
+        val result = ReviewPromptManager.launchStoreWithFallback(
+            launchPlayStoreApp = { playStoreCalled = true },
+            launchWebBrowser = { webCalled = true },
+            onSuccess = { successCalled = true }
+        )
+
+        assertTrue(result)
+        assertTrue(playStoreCalled)
+        assertFalse(webCalled)
+        assertTrue(successCalled)
+    }
+
+    @Test
+    fun testLaunchStoreWithFallback_playStoreAppFails_usesWebFallbackAndMarksSuccess() {
+        var playStoreFailed = false
+        var webCalled = false
+        var successCalled = false
+
+        val result = ReviewPromptManager.launchStoreWithFallback(
+            launchPlayStoreApp = { throw IllegalStateException("Play Store unavailable") },
+            launchWebBrowser = { webCalled = true },
+            onPlayStoreAppFailed = { playStoreFailed = true },
+            onSuccess = { successCalled = true }
+        )
+
+        assertTrue(result)
+        assertTrue(playStoreFailed)
+        assertTrue(webCalled)
+        assertTrue(successCalled)
+    }
+
+    @Test
+    fun testLaunchStoreWithFallback_bothFail_returnsFalseAndDoesNotMarkSuccess() {
+        var playStoreFailed = false
+        var webFailed = false
+        var successCalled = false
+
+        val result = ReviewPromptManager.launchStoreWithFallback(
+            launchPlayStoreApp = { throw IllegalStateException("Play Store unavailable") },
+            launchWebBrowser = { throw IllegalStateException("No browser installed") },
+            onPlayStoreAppFailed = { playStoreFailed = true },
+            onWebBrowserFailed = { webFailed = true },
+            onSuccess = { successCalled = true }
+        )
+
+        assertFalse(result)
+        assertTrue(playStoreFailed)
+        assertTrue(webFailed)
+        assertFalse(successCalled)
+    }
 }
